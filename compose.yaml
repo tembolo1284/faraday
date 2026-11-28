@@ -1,0 +1,215 @@
+name: ${COMPOSE_PROJECT_NAME:-faraday}
+
+services:
+
+  # ==========================================================
+  # Planck matching engine
+  # ==========================================================
+
+  planck:
+    image: ${PLANCK_IMAGE:-planck:dev}
+    pull_policy: never
+
+    hostname: planck
+
+    command:
+      - "--listen"
+      - "0.0.0.0:${PLANCK_ORDER_PORT:-9000}"
+
+      - "--feed"
+      - "${MAXWELL_IP:-172.28.0.20}:${MAXWELL_FEED_PORT:-9100}"
+
+      - "--retransmit"
+      - "0.0.0.0:${PLANCK_RETRANSMIT_PORT:-30000}"
+
+      - "--shards"
+      - "${PLANCK_SHARDS:-1}"
+
+      - "--symbols"
+      - "${MARKET_SYMBOLS:-8}"
+
+      - "--band-low"
+      - "${MARKET_BAND_LOW:-0}"
+
+      - "--band-ticks"
+      - "${MARKET_BAND_TICKS:-65536}"
+
+      - "--orders"
+      - "${PLANCK_MAX_ORDERS:-1048576}"
+
+      - "--stats"
+      - "${PLANCK_STATS_SECONDS:-1}"
+
+      - "--huge"
+      - "${PLANCK_HUGE_PAGES:-off}"
+
+      - "--idle"
+      - "${PLANCK_IDLE_MODE:-sleep}"
+
+    networks:
+      trading:
+        ipv4_address: ${PLANCK_IP:-172.28.0.10}
+
+    restart: "no"
+
+    stop_signal: SIGTERM
+    stop_grace_period: ${SHUTDOWN_TIMEOUT_SECONDS:-15}s
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ==========================================================
+  # Maxwell market data server
+  # ==========================================================
+
+  maxwell:
+    image: ${MAXWELL_IMAGE:-maxwell:dev}
+    pull_policy: never
+
+    hostname: maxwell
+
+    command:
+      - "run"
+
+      - "--feed"
+      - "planck"
+
+      - "--listen"
+      - "0.0.0.0:${MAXWELL_FEED_PORT:-9100}"
+
+      - "--retransmit"
+      - "${PLANCK_IP:-172.28.0.10}:${PLANCK_RETRANSMIT_PORT:-30000}"
+
+      - "--stream-id"
+      - "${MAXWELL_STREAM_ID:-0}"
+
+      - "--symbols"
+      - "${MARKET_SYMBOLS:-8}"
+
+      - "--band-low"
+      - "${MARKET_BAND_LOW:-0}"
+
+      - "--band-ticks"
+      - "${MARKET_BAND_TICKS:-65536}"
+
+      - "--max-orders"
+      - "${MAXWELL_MAX_ORDERS:-65536}"
+
+      - "--request-batch"
+      - "${MAXWELL_REQUEST_BATCH:-128}"
+
+      - "--status-interval-ms"
+      - "${MAXWELL_STATUS_INTERVAL_MS:-1000}"
+
+    networks:
+      trading:
+        ipv4_address: ${MAXWELL_IP:-172.28.0.20}
+
+    restart: "no"
+
+    stop_signal: SIGTERM
+    stop_grace_period: ${SHUTDOWN_TIMEOUT_SECONDS:-15}s
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ==========================================================
+  # Planck load generator
+  # ==========================================================
+
+  loadgen:
+    image: ${PLANCK_IMAGE:-planck:dev}
+    pull_policy: never
+
+    hostname: loadgen
+
+    profiles:
+      - tools
+
+    entrypoint:
+      - /usr/local/bin/planck-loadgen
+
+    command:
+      - "--server"
+      - "${PLANCK_IP:-172.28.0.10}:${PLANCK_ORDER_PORT:-9000}"
+
+      - "--sessions"
+      - "${LOADGEN_SESSIONS:-1}"
+
+      - "--orders"
+      - "${LOADGEN_ORDERS:-20000}"
+
+      - "--warmup"
+      - "${LOADGEN_WARMUP:-1000}"
+
+      - "--cross"
+      - "${LOADGEN_CROSS:-20}"
+
+      - "--depth"
+      - "${LOADGEN_DEPTH:-1000}"
+
+      - "--window"
+      - "${LOADGEN_WINDOW:-1}"
+
+      - "--symbols"
+      - "${MARKET_SYMBOLS:-8}"
+
+      - "--band-low"
+      - "${MARKET_BAND_LOW:-0}"
+
+      - "--band-ticks"
+      - "${MARKET_BAND_TICKS:-65536}"
+
+      - "--client-id"
+      - "${LOADGEN_CLIENT_ID:-1000}"
+
+    networks:
+      trading:
+        ipv4_address: ${LOADGEN_IP:-172.28.0.30}
+
+    restart: "no"
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# ============================================================
+# Private trading network
+# ============================================================
+
+networks:
+  trading:
+    driver: bridge
+    internal: true
+
+    ipam:
+      driver: default
+
+      config:
+        - subnet: ${FARADAY_SUBNET:-172.28.0.0/24}
