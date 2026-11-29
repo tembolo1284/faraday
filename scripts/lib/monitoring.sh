@@ -87,6 +87,7 @@ monitor_initialize() {
     header+=",planck_send_failures"
     header+=",maxwell_retransmission_requests"
     header+=",maxwell_duplicate_events"
+    header+=",unique_consumed_events"
 
     printf '%s\n' "${header}" >"${MONITOR_PROGRESS_FILE}"
 
@@ -266,6 +267,7 @@ monitor_loop() {
     local trades
     local published
     local consumed
+    local unique_consumed
     local synchronized
 
     local lag
@@ -408,6 +410,7 @@ monitor_loop() {
         trades="$(extract_field "${engine_line}" trades)"
         published="$(extract_field "${feed_line}" messages)"
         consumed="$(extract_field "${status_line}" events)"
+        maxwell_duplicates="$(extract_field "${status_line}" duplicates)"
 
         synchronized="$(
             extract_field "${status_line}" synchronized
@@ -420,7 +423,8 @@ monitor_loop() {
         if ! monitor_valid_counter "${accepted}" ||
            ! monitor_valid_counter "${trades}" ||
            ! monitor_valid_counter "${published}" ||
-           ! monitor_valid_counter "${consumed}"; then
+           ! monitor_valid_counter "${consumed}" ||
+           ! monitor_valid_counter "${maxwell_duplicates}"; then
 
             monitor_error "Invalid workload statistics"
 
@@ -462,11 +466,13 @@ monitor_loop() {
             )"
         )"
 
-        maxwell_duplicates="$(
-            monitor_counter "$(
-                extract_field "${status_line}" duplicates
-            )"
-        )"
+        if ((maxwell_duplicates > consumed)); then
+            monitor_error "Duplicate count exceeds raw consumed events"
+            sleep "${MONITOR_INTERVAL}"
+            continue
+        fi
+
+        unique_consumed=$((consumed - maxwell_duplicates))
 
         # ----------------------------------------------------
         # Calculate timing and throughput
@@ -492,7 +498,8 @@ monitor_loop() {
         # These are independently sampled counters.
         # Preserve signed observed lag rather than concealing
         # asynchronous sampling by clamping negative values.
-        lag=$((published - consumed))
+        # Raw consumption includes duplicate events.
+        lag=$((published - unique_consumed))
 
         progress=$((accepted * 100 / expected_orders))
 
@@ -537,6 +544,7 @@ monitor_loop() {
         sample+=",${planck_failures}"
         sample+=",${maxwell_requests}"
         sample+=",${maxwell_duplicates}"
+        sample+=",${unique_consumed}"
 
         printf '%s\n' "${sample}" \
             >>"${MONITOR_PROGRESS_FILE}"
@@ -551,7 +559,8 @@ monitor_loop() {
             "orders=${accepted}/${expected_orders}" \
             "rate=${order_rate}/s" \
             "trades=${trades}" \
-            "events=${consumed}/${published}" \
+            "events=${unique_consumed}/${published}" \
+            "raw_consumed=${consumed}" \
             "observed_lag=${lag}" \
             "eta=${eta}s" \
             "sync=${synchronized}" \
@@ -649,3 +658,4 @@ stop_monitoring() {
 
     log "Continuous monitoring stopped"
 }
+

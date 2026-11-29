@@ -214,6 +214,8 @@ wait_for_consumer() {
     local resting
     local sessions
     local consumed
+    local duplicates
+    local unique_consumed
     local next
     local synchronized
     local refused
@@ -261,6 +263,7 @@ wait_for_consumer() {
         refused="$(planck_feed_stat refused)"
 
         consumed="$(maxwell_status_stat events)"
+        duplicates="$(maxwell_status_stat duplicates)"
         next="$(maxwell_status_stat next_expected)"
         synchronized="$(maxwell_status_stat synchronized)"
 
@@ -302,6 +305,7 @@ wait_for_consumer() {
 
         if [[ ! "${published}" =~ ^[1-9][0-9]*$ ||
               ! "${consumed}" =~ ^[0-9]+$ ||
+              ! "${duplicates}" =~ ^[0-9]+$ ||
               ! "${next}" =~ ^[0-9]+$ ]]; then
 
             stable=0
@@ -311,7 +315,12 @@ wait_for_consumer() {
             continue
         fi
 
-        log "Published=${published}, consumed=${consumed}, synchronized=${synchronized}"
+        (( duplicates <= consumed )) ||
+            die "Maxwell duplicate count exceeds consumed events"
+
+        unique_consumed=$((consumed - duplicates))
+
+        log "Published=${published}, raw_consumed=${consumed}, duplicates=${duplicates}, unique_consumed=${unique_consumed}, synchronized=${synchronized}"
 
         # ----------------------------------------------------
         # Common convergence conditions
@@ -320,7 +329,7 @@ wait_for_consumer() {
         if [[ "${accepted}" != "${expected_orders}" ||
               "${resting}" != "0" ||
               "${sessions}" != "0" ||
-              "${consumed}" != "${published}" ||
+              "${unique_consumed}" != "${published}" ||
               "${synchronized}" != "true" ]] ||
             (( next != published + 1 )); then
 
@@ -391,3 +400,4 @@ wait_for_consumer() {
 
     die "Consumer convergence timed out (${mode})"
 }
+
