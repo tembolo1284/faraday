@@ -25,6 +25,9 @@ source "${SCRIPT_DIR}/lib/assertions.sh"
 # shellcheck source=scripts/lib/workload.sh
 source "${SCRIPT_DIR}/lib/workload.sh"
 
+# shellcheck source=scripts/lib/monitoring.sh
+source "${SCRIPT_DIR}/lib/monitoring.sh"
+
 # ============================================================
 # Load test configuration
 # ============================================================
@@ -46,6 +49,10 @@ validate_load_configuration() {
 
     assert_positive \
         "Timed orders" "${LOADGEN_ORDERS}"
+
+    require_positive_integer \
+        "Monitoring interval" \
+        "${TEST_MONITOR_INTERVAL:-2}"
 }
 
 # ============================================================
@@ -118,6 +125,9 @@ write_results() {
 
         printf 'elapsed_seconds=%s\n' "${elapsed}"
 
+        printf 'monitor_interval_seconds=%s\n' \
+            "${MONITOR_INTERVAL}"
+
         printf 'result=passed\n'
 
     } >"${ARTIFACT_DIR}/results.env"
@@ -130,6 +140,57 @@ write_results() {
         /^order\.sent_to_answer/
     ' "${LOADGEN_LOG}" \
         >"${ARTIFACT_DIR}/benchmark.txt"
+}
+
+# ============================================================
+# Monitoring diagnostics
+# ============================================================
+
+report_monitoring_results() {
+    local samples=0
+    local resource_samples=0
+    local error_lines=0
+
+    if [[ -f "${MONITOR_PROGRESS_FILE}" ]]; then
+        samples="$(
+            awk 'END { print (NR > 0 ? NR - 1 : 0) }' \
+                "${MONITOR_PROGRESS_FILE}"
+        )"
+    fi
+
+    if [[ -f "${MONITOR_RESOURCE_FILE}" ]]; then
+        resource_samples="$(
+            awk 'END { print NR + 0 }' \
+                "${MONITOR_RESOURCE_FILE}"
+        )"
+    fi
+
+    if [[ -f "${MONITOR_ERROR_FILE}" ]]; then
+        error_lines="$(
+            awk 'END { print NR + 0 }' \
+                "${MONITOR_ERROR_FILE}"
+        )"
+    fi
+
+    log "Monitoring progress samples: ${samples}"
+    log "Monitoring resource records: ${resource_samples}"
+    log "Monitoring diagnostic lines: ${error_lines}"
+
+    if (( samples == 0 )); then
+        log "WARNING: No workload progress samples collected"
+    fi
+
+    if (( resource_samples == 0 )); then
+        log "WARNING: No continuous resource samples collected"
+    fi
+
+    if (( error_lines > 0 )); then
+        log "WARNING: Monitoring diagnostics are available"
+        log "See: ${MONITOR_ERROR_FILE}"
+    fi
+
+    log "Progress CSV: ${MONITOR_PROGRESS_FILE}"
+    log "Resource JSONL: ${MONITOR_RESOURCE_FILE}"
 }
 
 # ============================================================
@@ -167,10 +228,12 @@ main() {
     sample_resources before
 
     # --------------------------------------------------------
-    # Phase 2: Execute workload
+    # Phase 2: Execute monitored workload
     # --------------------------------------------------------
 
     log "Phase 2: Executing sustained workload"
+
+    start_monitoring "${expected_orders}"
 
     started="${SECONDS}"
 
@@ -187,6 +250,9 @@ main() {
     wait_for_consumer "${expected_orders}"
 
     total_events="${CONVERGED_EVENTS}"
+
+    # Keep monitoring active until market data has converged.
+    stop_monitoring
 
     sample_resources after
 
@@ -218,6 +284,8 @@ main() {
     assert_clean_shutdown
 
     report_diagnostics
+
+    report_monitoring_results
 
     # --------------------------------------------------------
     # Phase 6: Persist results

@@ -53,12 +53,13 @@ container_exit_code() {
 ensure_running() {
     local service="$1"
 
-    container_running "${service}" ||
-        die "${service} is not running"
+    if ! container_running "${service}"; then
+        die "Container is not running: ${service}"
+    fi
 }
 
 # ============================================================
-# Artifact collection
+# Log collection
 # ============================================================
 
 collect_service_log() {
@@ -83,14 +84,19 @@ collect_logs() {
         >"${ARTIFACT_DIR}/containers.txt" 2>&1 || true
 }
 
+# ============================================================
+# Resource collection
+# ============================================================
+
 collect_container_stats() {
     local destination="$1"
     local service
     local id
+
     local -a ids=()
 
     for service in planck maxwell; do
-        id="$(container_id "${service}")" || return 1
+        id="$(container_id "${service}")"
 
         if [[ -n "${id}" ]] &&
             container_running "${service}"; then
@@ -105,16 +111,18 @@ collect_container_stats() {
     docker stats \
         --no-stream \
         --format '{{json .}}' \
-        "${ids[@]}" >>"${destination}"
+        "${ids[@]}" \
+        >>"${destination}"
 }
 
 # ============================================================
-# Readiness detection
+# Service readiness
 # ============================================================
 
 wait_for_log() {
     local service="$1"
     local pattern="$2"
+
     local deadline=$((SECONDS + STARTUP_TIMEOUT))
     local output
 
@@ -123,16 +131,16 @@ wait_for_log() {
     while (( SECONDS < deadline )); do
         ensure_running "${service}"
 
-        output="$(
+        if output="$(
             "${COMPOSE[@]}" logs \
                 --no-color \
                 --no-log-prefix \
                 "${service}" 2>&1
-        )" || die "Cannot read ${service} logs"
-
-        if grep -Eq -- "${pattern}" <<<"${output}"; then
-            log "${service} is ready"
-            return 0
+        )"; then
+            if grep -Eq "${pattern}" <<<"${output}"; then
+                log "${service} is ready"
+                return 0
+            fi
         fi
 
         sleep 1
@@ -150,17 +158,21 @@ wait_for_log() {
 ensure_clean_stack() {
     local existing
 
-    existing="$(
+    if ! existing="$(
         "${COMPOSE[@]}" --profile tools ps -a -q
-    )" || die "Cannot inspect existing Compose containers"
+    )"; then
+        die "Unable to inspect existing Compose containers"
+    fi
 
-    [[ -z "${existing}" ]] ||
-        die "Existing Faraday containers found; run docker compose down first"
+    if [[ -n "${existing}" ]]; then
+        die "Existing Compose containers found; clean the stack before testing"
+    fi
 }
 
 claim_stack() {
     ensure_clean_stack
 
+    # shellcheck disable=SC2034
     STACK_OWNED=1
 }
 
@@ -176,33 +188,34 @@ start_service() {
 
     log "Starting ${service}"
 
-    "${COMPOSE[@]}" up -d "${service}" ||
-        die "Failed to start ${service}"
+    "${COMPOSE[@]}" up -d "${service}"
 }
 
 start_planck() {
     start_service planck
 
-    wait_for_log planck '^ready$'
+    wait_for_log \
+        planck \
+        '^ready$'
 }
 
 start_maxwell() {
     start_service maxwell
 
     wait_for_log \
-        maxwell '^Maxwell server listening on '
+        maxwell \
+        '^Maxwell server listening on '
 }
 
 start_live_stack() {
-    # Start the market data consumer before the producer
-    # so that initial upstream events are not missed.
-
+    # Start the consumer before the producer to avoid
+    # losing initial market data messages.
     start_maxwell
     start_planck
 }
 
 # ============================================================
-# Graceful shutdown
+# Service shutdown
 # ============================================================
 
 stop_service() {
@@ -215,14 +228,10 @@ stop_service() {
 
     "${COMPOSE[@]}" stop \
         -t "${SHUTDOWN_TIMEOUT}" \
-        "${service}" ||
-        die "Failed to stop ${service}"
+        "${service}"
 }
 
 stop_trading_services() {
-    # Call only after the workload has completed and
-    # upstream/downstream convergence has been established.
-
     stop_service maxwell
     stop_service planck
 
@@ -230,34 +239,44 @@ stop_trading_services() {
 }
 
 # ============================================================
-# Automatic cleanup
+# Test cleanup
 # ============================================================
 
 cleanup() {
     local rc=$?
-    local cleanup_rc=0
 
+    # Prevent recursive cleanup and additional interruptions.
     trap - EXIT
     trap '' INT TERM
 
+    # Cleanup must continue even if an individual operation fails.
     set +e
 
+    # Stop background monitoring before shutting down containers.
+    #
+    # Not every test sources lib/monitoring.sh, so check whether
+    # the function is available before invoking it.
+    if declare -F stop_monitoring >/dev/null 2>&1; then
+        stop_monitoring
+    fi
+
     if (( STACK_OWNED == 1 )); then
+
+        # Gracefully stop the trading services.
         "${COMPOSE[@]}" stop \
             -t "${SHUTDOWN_TIMEOUT}" \
             maxwell planck \
             >"${ARTIFACT_DIR}/shutdown.log" 2>&1
 
+        # Preserve final service logs and container state.
         collect_logs
 
-        "${COMPOSE[@]}" --profile tools down \
+        # Remove containers, networks and orphaned services.
+        if ! "${COMPOSE[@]}" --profile tools down \
             --remove-orphans \
-            >"${ARTIFACT_DIR}/cleanup.log" 2>&1
+            >"${ARTIFACT_DIR}/cleanup.log" 2>&1; then
 
-        cleanup_rc=$?
-
-        if (( cleanup_rc != 0 )); then
-            log "WARNING: Compose cleanup failed"
+            log "WARNING: Docker Compose cleanup failed"
 
             if (( rc == 0 )); then
                 rc=1
@@ -267,6 +286,7 @@ cleanup() {
         STACK_OWNED=0
     fi
 
+    # Report the final test outcome.
     if (( rc == 0 )); then
         log "${TEST_NAME^^} TEST PASSED"
     else
@@ -277,6 +297,10 @@ cleanup() {
 
     exit "${rc}"
 }
+
+# ============================================================
+# Signal and exit handlers
+# ============================================================
 
 install_cleanup_traps() {
     trap cleanup EXIT
