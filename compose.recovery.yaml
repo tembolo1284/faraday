@@ -1,0 +1,84 @@
+# ============================================================
+# Faraday TCP recovery configuration
+#
+# Usage:
+#   docker compose -f compose.yaml \
+#       -f compose.recovery.yaml up -d
+# ============================================================
+
+services:
+
+  planck:
+    command:
+      - "--listen"
+      - "0.0.0.0:${PLANCK_ORDER_PORT:-9000}"
+
+      - "--feed"
+      - "${MAXWELL_IP:-172.28.0.20}:${MAXWELL_FEED_PORT:-9100}"
+
+      - "--retransmit"
+      - "0.0.0.0:${PLANCK_RETRANSMIT_PORT:-30000}"
+
+      - "--recovery"
+      - "0.0.0.0:${PLANCK_RECOVERY_PORT:-30002}"
+
+      - "--shards"
+      - "${PLANCK_SHARDS:-1}"
+
+      - "--symbols"
+      - "${MARKET_SYMBOLS:-8}"
+
+      - "--band-low"
+      - "${MARKET_BAND_LOW:-0}"
+
+      - "--band-ticks"
+      - "${MARKET_BAND_TICKS:-65536}"
+
+      - "--orders"
+      - "${PLANCK_MAX_ORDERS:-1048576}"
+
+      - "--stats"
+      - "${PLANCK_STATS_SECONDS:-1}"
+
+      - "--huge"
+      - "${PLANCK_HUGE_PAGES:-off}"
+
+      - "--idle"
+      - "${PLANCK_IDLE_MODE:-sleep}"
+
+  maxwell:
+    command:
+      - "run"
+
+      - "--feed"
+      - "planck"
+
+      - "--listen"
+      - "0.0.0.0:${MAXWELL_FEED_PORT:-9100}"
+
+      - "--retransmit"
+      - "${PLANCK_IP:-172.28.0.10}:${PLANCK_RETRANSMIT_PORT:-30000}"
+
+      - "--tcp-recovery"
+      - "${PLANCK_IP:-172.28.0.10}:${PLANCK_RECOVERY_PORT:-30002}"
+
+      - "--stream-id"
+      - "${MAXWELL_STREAM_ID:-0}"
+
+      - "--symbols"
+      - "${MARKET_SYMBOLS:-8}"
+
+      - "--band-low"
+      - "${MARKET_BAND_LOW:-0}"
+
+      - "--band-ticks"
+      - "${MARKET_BAND_TICKS:-65536}"
+
+      - "--max-orders"
+      - "${MAXWELL_MAX_ORDERS:-65536}"
+
+      - "--request-batch"
+      - "${MAXWELL_REQUEST_BATCH:-128}"
+
+      - "--status-interval-ms"
+      - "${MAXWELL_STATUS_INTERVAL_MS:-1000}"
