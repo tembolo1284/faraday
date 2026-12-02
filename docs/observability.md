@@ -1,4 +1,3 @@
-cat > docs/observability.md <<'EOF'
 # Observability
 
 [Home](../README.md)
@@ -225,4 +224,3 @@ enabling notifications.
 
 No CloudWatch agents, dashboards, alarms or S3 artifact
 pipelines have been deployed yet.
-EOF

@@ -1,4 +1,3 @@
-cat > docs/recovery.md <<'EOF'
 # Recovery
 
 [Home](../README.md)
@@ -236,4 +235,3 @@ independently established.
 
 See [Testing](testing.md) for the complete integration
 test catalog.
-EOF

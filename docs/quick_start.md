@@ -1,4 +1,3 @@
-cat > docs/quick_start.md <<'EOF'
 # Quick start
 
 [Home](../README.md)
@@ -150,4 +149,3 @@ Run tests sequentially.
 
 See [Testing](testing.md) for all profiles and
 [Operations](operations.md) for cleanup and troubleshooting.
-EOF

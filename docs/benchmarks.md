@@ -1,4 +1,3 @@
-cat > docs/benchmarks.md <<'EOF'
 # Benchmarks
 
 [Home](../README.md)
@@ -219,4 +218,3 @@ individual observations combined.
 
 Future AWS benchmarks must be recorded separately from
 the local Docker/WSL baseline.
-EOF

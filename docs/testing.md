@@ -1,4 +1,3 @@
-cat > docs/testing.md <<'EOF'
 # Testing
 
 [Home](../README.md)
@@ -209,4 +208,3 @@ Further validation should cover:
 - Independent FIFO verification.
 - Downstream client recovery.
 - Cross-instance AWS networking.
-EOF

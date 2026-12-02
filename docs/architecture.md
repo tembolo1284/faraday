@@ -1,6 +1,3 @@
-mkdir -p docs
-
-cat > docs/architecture.md <<'EOF'
 # Architecture
 
 [Home](../README.md)
@@ -61,4 +58,3 @@ Tests do not establish multi-shard recovery, restart epoch detection, durable fa
 A Planck restart can reset sequence numbers; restart Maxwell with it.
 
 See [Recovery](recovery.md) and [Deployment](deployment.md).
-EOF

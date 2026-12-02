@@ -1,4 +1,3 @@
-cat > docs/configuration.md <<'EOF'
 # Configuration
 
 [Home](../README.md)
@@ -178,4 +177,3 @@ After changing application versions or shared market configuration:
 5. Record the effective configuration with benchmark results.
 
 Do not compare performance measurements without accounting for differences in application revisions, workload parameters and execution environment.
-EOF
