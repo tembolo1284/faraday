@@ -1,0 +1,212 @@
+cat > docs/testing.md <<'EOF'
+# Testing
+
+[Home](../README.md)
+
+## Execution contract
+
+Run from the repository root on an isolated local stack.
+
+Tests are sequential, own their containers and normally collect
+logs and clean up on exit.
+
+Do not run two tests against the same Compose project or fixed
+bridge addresses.
+
+Use `bash -n` and `shellcheck -x` before execution.
+
+A successful test requires its assertions to pass, not merely
+a running container.
+
+## Functional and recovery suite
+
+Run each script separately:
+
+```bash
+./scripts/smoke-test.sh
+./scripts/recovery-test.sh
+./scripts/resumption-test.sh
+./scripts/book-test.sh
+./scripts/tcp-recovery-test.sh
+./scripts/tcp-recovery-book-test.sh
+./scripts/tcp-recovery-failure-test.sh
+./scripts/tcp-recovery-refusal-test.sh
+./scripts/tcp-recovery-concurrent-test.sh
+./scripts/tcp-recovery-udp-preferred-test.sh
+./scripts/tcp-recovery-replay-test.sh
+./scripts/tcp-recovery-concurrent-book-test.sh
+```
+
+| Script | Main acceptance criterion |
+|---|---|
+| smoke | Live convergence, no recovery, clean shutdown |
+| recovery | Late-start UDP recovery, all historical events applied |
+| resumption | UDP recovery followed by live publication |
+| book | Independent nonempty live book comparison |
+| tcp-recovery | Snapshot beyond UDP history and subsequent live trading |
+| tcp-recovery-book | Nonempty snapshot matches independent expected book |
+| tcp-recovery-failure | Unavailable endpoint fails closed; Planck continues trading |
+| tcp-recovery-refusal | UDP refusal triggers TCP fallback |
+| tcp-recovery-concurrent | Synchronization while workload remains active |
+| tcp-recovery-udp-preferred | Recoverable gap uses UDP; zero TCP activity |
+| tcp-recovery-replay | Missing post-snapshot event recovered via TCP replay |
+| tcp-recovery-concurrent-book | Buffered post-snapshot event reconciled without replay |
+
+All listed functional and recovery scripts have passed.
+
+The last two scripts share a host Python harness using fixed
+ports 39100/UDP and 39102/TCP.
+
+They require:
+
+- Direct Docker bridge access.
+- One matching shard.
+- Stream zero.
+- At least two instruments.
+- The tested price band configuration.
+
+Run them separately. A transient address-in-use failure occurred
+on immediate consecutive execution.
+
+See [Operations](operations.md).
+
+Book tests require images supporting `--book-export`.
+
+## History boundaries
+
+```bash
+for profile in within near overflow large-gap; do
+    HISTORY_PROFILE="$profile" ./scripts/history-test.sh || break
+done
+```
+
+| Profile | Historical events | Expected outcome |
+|---|---:|---|
+| within | 31777 | Successful UDP recovery |
+| near | 63454 | Successful UDP recovery |
+| overflow | 79257 | History unavailable; fail closed |
+| large-gap | 176125 | Gap exceeds recovery policy; fail closed |
+
+All four profiles passed.
+
+The expected Maxwell exit code is 1 for overflow and large-gap,
+while the test itself passes.
+
+Exact capacity equality has not been separately validated.
+
+## Network impairment
+
+```bash
+for profile in light-loss moderate-loss heavy-loss duplication delay jitter reordering combined interruption; do
+    FAULT_TEST_PROFILE="$profile" ./scripts/fault-test.sh || break
+done
+```
+
+| Profile | Impairment |
+|---|---|
+| light-loss | 0.1% packet loss |
+| moderate-loss | 1% packet loss |
+| heavy-loss | 5% packet loss |
+| duplication | 1% packet duplication |
+| delay | 10 ms delay |
+| jitter | 10 ms delay with 2 ms variation |
+| reordering | Delay with configured reordering |
+| combined | Delay, jitter, loss, duplication and reordering |
+| interruption | 100% packet loss during impairment |
+
+All nine profiles passed.
+
+These tests use host privilege to configure netem in Planck's
+network namespace.
+
+They selectively impair outbound UDP to Maxwell, including
+retransmissions and heartbeats.
+
+Verify that Docker is local, the target namespace is correct,
+and netem is available before running.
+
+Do not run on a production host.
+
+Baseline, impaired and resumed phases must converge, with
+fault-specific assertions.
+
+Reordering profile success does not independently prove that
+packets actually reordered.
+
+## Performance
+
+```bash
+TEST_ORDERS=1000000 \
+TEST_SESSIONS=4 \
+TEST_WINDOW=32 \
+./scripts/load-test.sh
+```
+
+Additional workload scripts:
+
+```bash
+./scripts/stress-test.sh
+./scripts/endurance-test.sh
+./scripts/benchmark.sh
+```
+
+Stress defaults to 10 million timed orders.
+
+Endurance defaults to 100 million timed orders.
+
+Benchmark defaults to seven session/window combinations,
+with three repetitions each.
+
+See [Benchmarks](benchmarks.md).
+
+## Independent book verification
+
+The book workload establishes a deterministic expected state
+using venue-assigned order identifiers.
+
+Planck and Maxwell export their actual resting orders.
+
+The verifier compares:
+
+- Individual orders.
+- Active instruments.
+- Derived price levels.
+- Aggregate depth.
+- Best bid and offer.
+
+The final replay and concurrent-book tests independently
+compare six resting orders.
+
+The verifier does not independently establish FIFO priority,
+empty instrument registrations or the correctness of internal
+price-level data structures.
+
+## Evidence and coverage limits
+
+Artifacts are grouped by test and UTC run ID.
+
+Retain logs, resolved configuration, results, book exports
+and verification output.
+
+Raw consumed events may include duplicates. Compare unique
+consumed events where appropriate.
+
+A snapshot checkpoint can cover historical events without
+incrementing the live consumption count.
+
+Do not use one universal equality assertion across all
+recovery modes.
+
+The planned 12 recovery scenarios passed. This is not
+exhaustive production qualification.
+
+Further validation should cover:
+
+- Multi-shard and multi-stream configurations.
+- Exact history capacity boundaries.
+- Persistent restart recovery.
+- Longer time-based endurance runs.
+- Independent FIFO verification.
+- Downstream client recovery.
+- Cross-instance AWS networking.
+EOF
