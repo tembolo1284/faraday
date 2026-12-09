@@ -25,7 +25,11 @@ See [Quick start](docs/quick_start.md) for prerequisites and manual operation.
 
 The local Docker/WSL deployment has passed the planned 12 recovery scenarios, 9 network fault profiles, 4 history profiles and a 21-run benchmark matrix. A 100-million-timed-order endurance run sustained approximately 128,469 orders/s with no reported sequence gaps or retransmissions. These results are workload- and environment-specific, not production guarantees. The final recovery tests independently compared six resting orders across the expected, Planck and Maxwell books.
 
-AWS, Terraform, cloud observability and CI/CD are planned, not deployed.
+## AWS setup
+
+The S3 state bucket is provisioned, and the Terraform dev environment has been initialized against it. The initial plan returned `No changes`. Planck and Maxwell currently run through local Docker Compose. Their AWS deployment is planned.
+
+See [Deployment](docs/deployment.md) to join the existing AWS environment or bootstrap a separate account.
 
 ## Documentation
 
@@ -39,7 +43,7 @@ AWS, Terraform, cloud observability and CI/CD are planned, not deployed.
 | [Recovery](docs/recovery.md) | UDP, TCP snapshot and replay semantics |
 | [Observability](docs/observability.md) | Logs, counters and artifacts |
 | [Operations](docs/operations.md) | Troubleshooting and restart procedures |
-| [Deployment](docs/deployment.md) | Local deployment and proposed AWS design |
+| [Deployment](docs/deployment.md) | Local deployment, AWS onboarding and Terraform bootstrap |
 | [Decisions](docs/decisions.md) | Design rationale and open work |
 
 ## Repository layout

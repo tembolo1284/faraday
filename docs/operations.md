@@ -386,3 +386,38 @@ or generated environment secrets.
 
 See [Deployment](deployment.md) for the proposed cloud
 architecture.
+
+## AWS Terraform operations
+
+See [Deployment](deployment.md) for first-time setup and the separate bootstrap procedure.
+
+From the repository root, renew an expired dev session and verify the account and role:
+
+```bash
+aws sso login --profile faraday-dev --use-device-code --no-browser
+aws sts get-caller-identity --profile faraday-dev --no-cli-pager
+```
+
+Use the dev profile for routine plans:
+
+```bash
+AWS_PROFILE=faraday-dev terraform -chdir=terraform/environments/dev plan
+```
+
+Review the plan against the change you intended. On the initial empty dev configuration, the expected result is `No changes`. Once infrastructure is defined, the expected result depends on the configuration and deployed resources.
+
+| Symptom | What to check |
+|---|---|
+| SSO session expired or missing | Run `aws sso login` and verify the account and role with STS. |
+| `AccessDenied` during backend initialization or state reads | Verify the bucket, region, state key, and role. Check `s3:ListBucket` on the bucket and `s3:GetObject` on the state object. |
+| `AccessDenied` acquiring or releasing the lock | Check `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject` on `dev/terraform.tfstate.tflock`. |
+| Terraform reports an existing lock | Check for an active run with the operator identified in the error. Wait for that run to finish. If your own lock remains after a failed run, verify the run has stopped before using `terraform force-unlock` with the reported lock ID in the dev root. |
+| Terraform reports a backend change | Verify the intended bucket and state key before reinitializing. Use `init -migrate-state` when intentionally moving existing state. |
+
+### State and recovery
+
+The dev root stores its state at `dev/terraform.tfstate` in the bucket configured in `terraform/environments/dev/backend.tf`. If state is missing or damaged, pause applies and coordinate recovery from an S3 object version with the state owner. Review the resulting plan before resuming changes.
+
+The bootstrap root uses local state. The bootstrap operator should keep a private backup of `terraform/bootstrap/terraform.tfstate` and tell the team who can retrieve it. If the local copy is lost, recover the backup before working on the bucket again. Running bootstrap from an empty state can create a second bucket.
+
+Commit the provider lockfiles. Keep `.terraform/`, state files and backups, saved plans, and credentials out of Git.

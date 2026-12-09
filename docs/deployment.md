@@ -1,496 +1,138 @@
 # Deployment
 
-[Home](../README.md)
+[Home](../README.md) · [Quick start](quick_start.md) · [Operations](operations.md)
 
-## Deployment status
+## Current status
 
-| Capability | Status |
-|---|---|
-| Local Docker images | Implemented |
-| Docker Compose orchestration | Implemented |
-| Pinned application revisions | Implemented |
-| Local integration testing | Validated |
-| Local performance testing | Validated |
-| Local recovery testing | Validated |
-| Terraform infrastructure | Planned |
-| AWS deployment | Planned |
-| Cloud observability | Planned |
-| CI/CD | Planned |
-| Cross-instance benchmarking | Planned |
+Local deployment uses pinned source builds, local images, a private Docker bridge, and Compose. The recovery overlay enables TCP fallback within that deployment. See [Quick start](quick_start.md) to run Planck and Maxwell locally.
 
-The AWS architecture described below is a proposed design.
+On AWS, the S3 state bucket is provisioned in `us-east-1`, and the dev configuration initializes and plans against it. The verified dev baseline is `No changes`. The VPC, EC2 instances, and application services are still to be deployed.
 
-It has not yet been provisioned or validated.
+| Terraform directory | Responsibility | State |
+|---|---|---|
+| `terraform/bootstrap` | S3 bucket, public access block, encryption, and versioning | Local `terraform.tfstate` |
+| `terraform/environments/dev` | Faraday dev infrastructure | S3 object `dev/terraform.tfstate`, with native S3 locking |
 
-## Local deployment
+Terraform configuration describes the desired infrastructure. State records which actual AWS resources Terraform manages. Each directory above is a separate Terraform root with its own provider lockfile.
 
-Faraday builds and runs Planck and Maxwell using pinned
-application revisions.
+## Prerequisites
+
+- A clone of Faraday and a Bash shell. The setup was verified on Ubuntu under WSL.
+- Terraform `>= 1.10.0, < 2.0.0` and AWS CLI v2. The verified versions were Terraform `1.17.3` and AWS CLI `2.43.2`.
+- Your own IAM Identity Center login and an assignment to the intended AWS account. Get the AWS access portal URL, Identity Center region, account ID, and permission set name from the account administrator.
+
+Install the tools using the [Terraform installation guide](https://developer.hashicorp.com/terraform/install) and the [AWS CLI installation guide](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), then verify them:
 
 ```bash
-./scripts/bootstrap.sh
-./scripts/build.sh
-./scripts/smoke-test.sh
+terraform version
+aws --version
 ```
 
-The base deployment uses `compose.yaml`.
+Run the remaining commands from the Faraday repository root.
 
-The recovery-enabled deployment additionally uses
-`compose.recovery.yaml`.
+## Join the existing dev environment
 
-See [Quick start](quick_start.md).
+### 1. Get an account assignment
 
-## AWS deployment objectives
+Ask the account administrator for the Faraday dev permission set. It needs AWS read access for the resources being planned and access to the existing Terraform state and lock objects. The existing dev setup was verified using the local CLI profile `faraday-dev`. Use your own Identity Center username and MFA when signing in. The local profile name can be the same on each workstation.
 
-The first cloud deployment should establish:
+### 2. Configure and verify the CLI profile
 
-- Reproducible infrastructure.
-- Private application networking.
-- Immutable container image selection.
-- Restricted administrative access.
-- Independent application lifecycle management.
-- Centralized operational evidence.
-- Cross-instance performance measurements.
-- Predictable infrastructure teardown.
+```bash
+aws configure sso --profile faraday-dev --use-device-code --no-browser
+aws sts get-caller-identity --profile faraday-dev --no-cli-pager
+```
 
-The initial objective is an experimental trading
-infrastructure, not a production exchange.
+Give the wizard the AWS access portal URL and the Identity Center region from the administrator. For this setup, use `us-east-1` as the default client region and `json` as the output format. Open the verification URL in your browser, sign in, and approve the request. Select the intended account and dev permission set when the wizard resumes. Verify the account ID and assumed role in the STS output before running Terraform.
 
-## Proposed AWS architecture
+When an existing CLI session expires, renew it with:
+
+```bash
+aws sso login --profile faraday-dev --use-device-code --no-browser
+```
+
+### 3. Initialize and run a baseline plan
+
+Confirm that `terraform/environments/dev/backend.tf` names the state bucket for the environment you are joining. On a fresh clone, use plain `init`:
+
+```bash
+export AWS_PROFILE=faraday-dev
+
+terraform -chdir=terraform/environments/dev init &&
+  terraform -chdir=terraform/environments/dev fmt -check -diff &&
+  terraform -chdir=terraform/environments/dev validate &&
+  terraform -chdir=terraform/environments/dev plan
+```
+
+For the initial dev configuration, expect `No changes`. This procedure connects to the existing backend and runs a plan. The `bootstrap` procedure below is for the administrator creating a separate environment.
+
+## Bootstrap a fresh AWS account
+
+### 1. Set up the bootstrap role
+
+An AWS administrator assigns the bootstrap operator a dedicated permission set, such as `FaradayStateBootstrap`, in the target account. The verified setup used AWS managed `ReadOnlyAccess` plus inline permission for `s3:CreateBucket`, `s3:PutBucketPublicAccessBlock`, `s3:PutBucketTagging`, `s3:TagResource`, `s3:PutBucketVersioning`, and `s3:PutEncryptionConfiguration` on `arn:aws:s3:::faraday-tfstate-*`.
+
+Configure the profile and verify the target account and role:
+
+```bash
+aws configure sso --profile faraday-bootstrap --use-device-code --no-browser
+aws sts get-caller-identity --profile faraday-bootstrap --no-cli-pager
+```
+
+### 2. Plan and create the bucket
+
+```bash
+AWS_PROFILE=faraday-bootstrap terraform -chdir=terraform/bootstrap init &&
+  terraform -chdir=terraform/bootstrap validate &&
+  AWS_PROFILE=faraday-bootstrap \
+    terraform -chdir=terraform/bootstrap plan -out=bootstrap.tfplan
+```
+
+A fresh bootstrap should show `4 to add, 0 to change, 0 to destroy`. Review the plan and expected S3 storage and request charges before applying. The four Terraform resources represent one bucket plus its public access block, versioning, and SSE-S3 encryption settings.
+
+Run the following only when ready to provision the bucket. Applying the saved plan proceeds immediately.
+
+```bash
+AWS_PROFILE=faraday-bootstrap \
+  terraform -chdir=terraform/bootstrap apply bootstrap.tfplan
+
+terraform -chdir=terraform/bootstrap output -raw state_bucket_name
+```
+
+Keep a private backup of the bootstrap state and record who maintains it. Keep state files, saved plans, and credentials out of Git. Commit both `.terraform.lock.hcl` files.
+
+### 3. Connect dev to the new bucket
+
+Update `terraform/environments/dev/backend.tf` for the fresh environment with the generated bucket name and its region. Keep `key = "dev/terraform.tfstate"`, `encrypt = true`, and `use_lockfile = true`.
+
+Grant the dev role these S3 permissions for the new backend:
+
+| Target | Required actions |
+|---|---|
+| State bucket | `s3:ListBucket` for the backend's state listing |
+| `dev/terraform.tfstate` | `s3:GetObject`, `s3:PutObject` |
+| `dev/terraform.tfstate.tflock` | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` |
+
+Run the dev initialization and baseline plan above. If this checkout already has local dev state that belongs to the new backend, first back it up and use `terraform init -migrate-state` in `terraform/environments/dev` to copy it. Review the source and destination before confirming a migration.
+
+See the [Terraform S3 backend reference](https://developer.hashicorp.com/terraform/language/backend/s3) for backend permissions and locking.
+
+## Proposed AWS application deployment
 
 ```mermaid
-flowchart TD
-    DEV[Developer or CI/CD] --> ECR[Amazon ECR]
-    DEV --> TF[Terraform]
-    TF --> VPC
-
-    subgraph VPC[AWS VPC]
-        subgraph AZ[Single Availability Zone]
-            subgraph PRIVATE[Private application subnet]
-                P[EC2 Planck]
-                M[EC2 Maxwell]
-                L[Optional EC2 load generator]
-
-                L -->|TCP 9000| P
-                P -->|UDP 9100| M
-                M -->|UDP 30000| P
-                M <-->|TCP 30002| P
-            end
-        end
-    end
-
-    ECR -. Container images .-> P
-    ECR -. Container images .-> M
-
-    P --> CW[CloudWatch]
-    M --> CW
-    L --> S3[S3 test artifacts]
-
-    SSM[Systems Manager] -. Administration .-> P
-    SSM -. Administration .-> M
-    SSM -. Administration .-> L
+flowchart LR
+    L[Load generator] -->|TCP 9000| P[Planck EC2]
+    P -->|UDP 9100| M[Maxwell EC2]
+    M -->|UDP 30000 and TCP 30002| P
 ```
 
-## Compute strategy
-
-### Planck instance
-
-Dedicated EC2 instance for:
-
-- Matching engine.
-- TCP order entry.
-- UDP market-data publication.
-- UDP retransmission service.
-- Optional TCP recovery service.
-
-Prefer compute-optimized x86-64 instances initially.
-
-The existing container images target linux/amd64.
-
-ARM-based instances require compatible builds and
-separate performance validation.
-
-### Maxwell instance
-
-Dedicated EC2 instance for:
-
-- UDP market-data ingestion.
-- Sequence validation.
-- Order-book reconstruction.
-- Recovery coordination.
-- Downstream publication where configured.
-
-Separate compute resources allow independent
-measurement of application and network behavior.
-
-### Load generator
-
-Initially, the load generator may run on a controlled
-host with private network access.
-
-For meaningful distributed benchmarks, use a dedicated
-EC2 load-generator instance.
-
-This avoids consuming Planck or Maxwell CPU resources
-with workload generation.
-
-The load-generator instance can be provisioned only
-when required.
-
-## Network design
-
-The initial deployment should place application
-instances in the same Availability Zone.
-
-This reduces network variability and avoids unnecessary
-cross-AZ traffic during baseline experiments.
-
-Use a private VPC subnet and private IPv4 addresses.
-
-Do not assign public IP addresses to application
-instances.
-
-AWS deployment should use unicast market data.
-
-Do not assume ordinary VPC networking supports the
-same multicast behavior as a local network.
-
-## Security groups
-
-Proposed application traffic:
-
-| Source | Destination | Protocol | Port |
-|---|---|---|---:|
-| Load generator | Planck | TCP | 9000 |
-| Planck | Maxwell | UDP | 9100 |
-| Maxwell | Planck | UDP | 30000 |
-| Maxwell | Planck | TCP | 30002 |
-
-UDP retransmission responses must also be permitted
-to the Maxwell receiving endpoint.
-
-The TCP recovery rule is required only when that
-service is enabled.
-
-Use security-group references where practical rather
-than broad CIDR ranges.
-
-Administrative access should use Systems Manager
-Session Manager rather than public SSH.
-
-No public application ingress is required.
-
-## Private service connectivity
-
-Private instances need connectivity to AWS services
-used for:
-
-- Container image retrieval.
-- Systems Manager.
-- CloudWatch Logs and Metrics.
-- Artifact storage.
-
-Possible implementations include:
-
-- VPC interface endpoints.
-- An S3 gateway endpoint.
-- Controlled NAT-based outbound access.
-
-The final selection should account for cost, required
-services, regional support and operational complexity.
-
-Private instances must have an explicitly designed
-bootstrap and package-installation path.
-
-Do not assume an isolated subnet can reach public
-package repositories.
-
-## Container registry
-
-Use Amazon Elastic Container Registry.
-
-Proposed repositories:
-
-```text
-faraday/planck
-faraday/maxwell
-```
-
-Container images should include:
-
-- Application source revision.
-- Build metadata.
-- Target architecture.
-- Reproducible build configuration.
-
-Deploy using immutable image digests or appropriately
-protected revision-specific tags.
-
-Do not use a mutable `latest` tag as the deployment
-source of truth.
-
-Registry lifecycle policies should limit accumulation
-of obsolete images.
-
-## IAM
-
-Use dedicated instance roles with least-privilege
-permissions.
-
-Instance permissions should be limited to required
-operations such as:
-
-- Pulling approved container images.
-- Publishing application logs and metrics.
-- Systems Manager connectivity.
-- Writing authorized test artifacts.
-
-Use temporary credentials through instance profiles.
-
-Do not distribute long-lived AWS access keys to
-application containers.
-
-CI/CD should eventually authenticate using GitHub
-Actions OIDC and a dedicated AWS role.
-
-## Proposed Terraform layout
-
-```text
-faraday/
-└── terraform/
-    ├── bootstrap/
-    ├── modules/
-    │   ├── network/
-    │   ├── registry/
-    │   ├── iam/
-    │   ├── compute/
-    │   └── observability/
-    └── environments/
-        └── dev/
-            ├── versions.tf
-            ├── providers.tf
-            ├── main.tf
-            ├── variables.tf
-            ├── outputs.tf
-            └── terraform.tfvars.example
-```
-
-This structure is proposed and may be adjusted during
-implementation.
-
-The initial environment should remain small enough
-to understand and operate without unnecessary
-abstraction.
-
-### Network module
-
-Owns:
-
-- VPC.
-- Subnets.
-- Route tables.
-- Security groups.
-- Required service connectivity.
-
-### Registry module
-
-Owns:
-
-- ECR repositories.
-- Image retention policies.
-- Registry configuration.
-
-### IAM module
-
-Owns:
-
-- Instance roles.
-- Instance profiles.
-- Required service permissions.
-
-### Compute module
-
-Owns:
-
-- EC2 instances.
-- Storage configuration.
-- Bootstrap configuration.
-- Application runtime configuration.
-
-### Observability module
-
-Owns:
-
-- CloudWatch log groups.
-- Retention policies.
-- Metrics and alarms.
-- Artifact storage where appropriate.
-
-## Terraform state
-
-Terraform state contains infrastructure metadata and
-may contain sensitive values.
-
-Use an encrypted remote state backend with appropriate
-access control and locking.
-
-A bootstrap configuration may be needed to provision
-the state backend before deploying the main environment.
-
-Do not commit:
-
-```text
-*.tfstate
-*.tfstate.*
-.terraform/
-```
-
-Commit `.terraform.lock.hcl` for reproducible provider
-selection.
-
-Never commit AWS credentials.
-
-## Infrastructure workflow
-
-The intended workflow is:
-
-```bash
-terraform fmt -recursive
-terraform init
-terraform validate
-terraform plan -out=tfplan
-terraform apply tfplan
-```
-
-These commands are illustrative until the Terraform
-configuration exists.
-
-Review every infrastructure plan before applying it.
-
-A successful Terraform apply does not establish
-application correctness.
-
-Application readiness and integration tests remain
-separate validation stages.
-
-## Application deployment
-
-The proposed deployment sequence is:
-
-1. Build and validate pinned application images.
-2. Publish images to ECR.
-3. Provision infrastructure with Terraform.
-4. Configure private application endpoints.
-5. Pull the approved image revisions.
-6. Start Maxwell.
-7. Start Planck.
-8. Verify readiness and synchronization.
-9. Execute a controlled workload.
-10. Collect operational evidence.
-
-Application startup should be managed by a supervised
-runtime such as systemd and Docker.
-
-Automatic restart policies must account for the current
-Planck sequence-reset limitation.
-
-Do not independently restart Planck without coordinating
-Maxwell's state.
-
-## Observability
-
-The proposed cloud observability design uses:
-
-| AWS service | Responsibility |
-|---|---|
-| CloudWatch Logs | Application and bootstrap logs |
-| CloudWatch Metrics | Health and resource measurements |
-| CloudWatch Alarms | Operational notifications |
-| S3 | Benchmark and verification artifacts |
-| Systems Manager | Administrative access |
-
-Keep log shipping and monitoring outside application
-hot paths where practical.
-
-See [Observability](observability.md).
-
-## Cloud performance validation
-
-Measure:
-
-- Order-entry round-trip latency.
-- Achieved order throughput.
-- Cross-instance market-data convergence.
-- Tail latency.
-- Recovery duration.
-- Network loss and retransmissions.
-- CPU and memory usage.
-- Infrastructure cost.
-
-Use the existing local benchmark matrix as a
-reference, not as an AWS performance guarantee.
-
-Enhanced networking, placement groups, CPU affinity
-and instance tuning may be evaluated after a
-functional baseline is established.
-
-## Cost management
-
-AWS resources incur charges while provisioned or used.
-
-Potential cost sources include:
-
-- EC2 instances.
-- EBS storage.
-- ECR image storage.
-- VPC endpoints.
-- NAT gateways.
-- CloudWatch ingestion and retention.
-- S3 storage and requests.
-- Data transfer.
-
-Do not provision expensive instance types by default.
-
-Begin with a small development environment.
-
-Use consistent project and environment tags.
-
-Configure a budget and cost notifications.
-
-Destroy temporary compute infrastructure when it is
-no longer required.
-
-## Teardown
-
-Before destroying infrastructure:
-
-1. Stop workloads.
-2. Preserve application logs.
-3. Export benchmark and verification artifacts.
-4. Confirm required evidence is stored durably.
-5. Review the Terraform destruction plan.
-6. Destroy temporary resources.
-
-Do not unintentionally destroy shared state storage
-or retained evidence.
-
-Stopping EC2 instances does not eliminate every
-associated infrastructure charge.
-
-## Future deployment work
-
-- Terraform implementation.
-- Remote state bootstrap.
-- ECR image publishing.
-- EC2 bootstrap and service supervision.
-- Systems Manager connectivity.
-- CloudWatch integration.
-- S3 artifact collection.
-- AWS integration tests.
-- GitHub Actions CI/CD.
-- Distributed performance benchmarking.
-- Security and cost review.
-
-High availability, durable matching-engine recovery,
-multi-region deployment and automatic failover are
-outside the initial AWS scope.
+Use a dedicated VPC and private subnets in one Availability Zone initially. Run Planck and Maxwell on separate EC2 instances and place the load generator separately for performance measurements. Use private unicast addresses and restrict security groups to the required sources and ports. Plan controlled access to ECR, S3, CloudWatch, and Systems Manager, and compare endpoint and egress costs before provisioning.
+
+1. Define the VPC, subnets, security groups, and IAM.
+2. Publish immutable application images to ECR with source revision metadata.
+3. Provision EC2 and run containers with private endpoint configuration.
+4. Validate connectivity, book convergence, recovery, and clean shutdown.
+5. Add CloudWatch logs and metrics, S3 test artifacts, and CI/CD.
+6. Repeat performance and fault tests using cloud-appropriate harnesses. Measure inter-instance latency, packet loss, CPU, memory, and cost.
+
+Adapt the local Docker bridge and namespace tests for AWS networking. Instance types, placement details, and budget will be selected before provisioning application infrastructure.
