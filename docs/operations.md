@@ -378,14 +378,13 @@ bridge and does not publish service ports.
 The application protocols should not be exposed directly
 to the public Internet.
 
-Future AWS deployments should use private networking,
-restricted security groups and IAM-based administration.
+The AWS dev deployment uses private networking, restricted security
+groups, and IAM-based administration through Systems Manager.
 
 Do not commit credentials, private keys, Terraform state
 or generated environment secrets.
 
-See [Deployment](deployment.md) for the proposed cloud
-architecture.
+See [Deployment](deployment.md) for the AWS setup and smoke-test results.
 
 ## AWS Terraform operations
 
@@ -404,7 +403,7 @@ Use the dev profile for routine plans:
 AWS_PROFILE=faraday-dev terraform -chdir=terraform/environments/dev plan
 ```
 
-Review the plan against the change you intended. On the initial empty dev configuration, the expected result is `No changes`. Once infrastructure is defined, the expected result depends on the configuration and deployed resources.
+Review the plan against the change you intended. With an empty state and the dev configuration in place, expect Terraform to propose creating the stack. After a successful apply, an unchanged stack should normally produce `No changes`.
 
 | Symptom | What to check |
 |---|---|
@@ -421,3 +420,44 @@ The dev root stores its state at `dev/terraform.tfstate` in the bucket configure
 The bootstrap root uses local state. The bootstrap operator should keep a private backup of `terraform/bootstrap/terraform.tfstate` and tell the team who can retrieve it. If the local copy is lost, recover the backup before working on the bucket again. Running bootstrap from an empty state can create a second bucket.
 
 Commit the provider lockfiles. Keep `.terraform/`, state files and backups, saved plans, and credentials out of Git.
+
+### Pause the AWS dev stack
+
+Stop the two dev instances from the EC2 console in N. Virginia or with
+`aws ec2 stop-instances` using the deployment profile. Verify both show
+`stopped`. Stopping saves EC2 compute charges. Interface endpoints, EBS
+volumes, and ECR image storage can continue to incur charges.
+
+### Tear down the AWS dev stack
+
+1. Capture logs, test results, application revisions, and image digests.
+2. In ECR in N. Virginia, empty `faraday/planck` and `faraday/maxwell`
+   using an identity with `ecr:BatchDeleteImage` on those repositories.
+   Leave the repositories for Terraform to remove. Deleting the images
+   removes the published copies. Rebuild them from the pinned revisions
+   for the next deployment.
+3. From the Faraday repository root, save and review the destroy plan:
+
+   ```bash
+   AWS_PROFILE=faraday-deploy \
+     terraform -chdir=terraform/environments/dev plan -destroy -out=dev-destroy.tfplan
+   ```
+
+4. After review, apply the saved plan and confirm the dev state is empty.
+   Applying a saved plan proceeds without another confirmation prompt.
+
+   ```bash
+   AWS_PROFILE=faraday-deploy \
+     terraform -chdir=terraform/environments/dev apply dev-destroy.tfplan &&
+   AWS_PROFILE=faraday-deploy \
+     terraform -chdir=terraform/environments/dev state list
+   ```
+
+5. Verify the Faraday instances, root volumes, and interface endpoints
+   are gone in the N. Virginia console. The separate bootstrap S3 state
+   bucket remains and may incur storage and request charges.
+
+If the apply reports `RepositoryNotEmptyException`, check both repositories
+for remaining images. Terraform may already have removed the other dev
+resources. After emptying the repositories, generate a fresh destroy plan
+and review the remaining actions before applying.

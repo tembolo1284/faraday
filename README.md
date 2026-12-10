@@ -27,7 +27,7 @@ The local Docker/WSL deployment has passed the planned 12 recovery scenarios, 9 
 
 ## AWS setup
 
-The S3 state bucket is provisioned, and the Terraform dev environment has been initialized against it. The initial plan returned `No changes`. Planck and Maxwell currently run through local Docker Compose. Their AWS deployment is planned.
+Faraday supports local Docker Compose and a Terraform-managed AWS dev deployment. The first AWS smoke test delivered all 5,327 Planck market-data events to Maxwell across two private EC2 hosts. The dev stack was torn down after validation. The S3 state backend remains available for the next deployment.
 
 See [Deployment](docs/deployment.md) to join the existing AWS environment or bootstrap a separate account.
 

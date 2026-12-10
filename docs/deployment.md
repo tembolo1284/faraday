@@ -6,7 +6,7 @@
 
 Local deployment uses pinned source builds, local images, a private Docker bridge, and Compose. The recovery overlay enables TCP fallback within that deployment. See [Quick start](quick_start.md) to run Planck and Maxwell locally.
 
-On AWS, the S3 state bucket is provisioned in `us-east-1`, and the dev configuration initializes and plans against it. The verified dev baseline is `No changes`. The VPC, EC2 instances, and application services are still to be deployed.
+The AWS dev stack passed its first cross-instance smoke test in `us-east-1` and was then torn down. The dev Terraform state is empty. The separately managed S3 state bucket remains available for the next deployment.
 
 | Terraform directory | Responsibility | State |
 |---|---|---|
@@ -64,7 +64,7 @@ terraform -chdir=terraform/environments/dev init &&
   terraform -chdir=terraform/environments/dev plan
 ```
 
-For the initial dev configuration, expect `No changes`. This procedure connects to the existing backend and runs a plan. The `bootstrap` procedure below is for the administrator creating a separate environment.
+With the dev stack torn down, expect a create plan. The first deployment used 38 Terraform resources. Review the resource list and use the count as a reference for that configuration. The `bootstrap` procedure below is for the administrator setting up a separate environment.
 
 ## Bootstrap a fresh AWS account
 
@@ -117,22 +117,52 @@ Run the dev initialization and baseline plan above. If this checkout already has
 
 See the [Terraform S3 backend reference](https://developer.hashicorp.com/terraform/language/backend/s3) for backend permissions and locking.
 
-## Proposed AWS application deployment
+## AWS dev deployment
 
-```mermaid
-flowchart LR
-    L[Load generator] -->|TCP 9000| P[Planck EC2]
-    P -->|UDP 9100| M[Maxwell EC2]
-    M -->|UDP 30000 and TCP 30002| P
-```
+The first deployment used two private `m7i.large` EC2 instances in the
+same Availability Zone. Terraform provisioned the VPC, subnet, security
+groups, S3 gateway endpoint, four interface endpoints for Systems Manager
+and ECR, and two private ECR repositories.
 
-Use a dedicated VPC and private subnets in one Availability Zone initially. Run Planck and Maxwell on separate EC2 instances and place the load generator separately for performance measurements. Use private unicast addresses and restrict security groups to the required sources and ports. Plan controlled access to ECR, S3, CloudWatch, and Systems Manager, and compare endpoint and egress costs before provisioning.
+The hosts ran Amazon Linux 2023. Docker installed through the S3 gateway
+endpoint, and both hosts registered with Systems Manager. We built the
+`linux/amd64` images from the revisions in `versions.env`, published them
+under immutable revision tags, and pulled each image by manifest digest
+from its EC2 host. The containers used host networking and EC2 private IPs.
 
-1. Define the VPC, subnets, security groups, and IAM.
-2. Publish immutable application images to ECR with source revision metadata.
-3. Provision EC2 and run containers with private endpoint configuration.
-4. Validate connectivity, book convergence, recovery, and clean shutdown.
-5. Add CloudWatch logs and metrics, S3 test artifacts, and CI/CD.
-6. Repeat performance and fault tests using cloud-appropriate harnesses. Measure inter-instance latency, packet loss, CPU, memory, and cost.
+### First cross-instance smoke test
 
-Adapt the local Docker bridge and namespace tests for AWS networking. Instance types, placement details, and budget will be selected before provisioning application infrastructure.
+| Check | Result |
+|---|---:|
+| Accepted orders, including warmup | 3,000 |
+| Trades | 1,052 |
+| Market-data events published by Planck | 5,327 |
+| Market-data events received by Maxwell | 5,327 |
+| Maxwell final sequence cursor | `next_expected=5328` |
+| Maxwell final synchronization | `synchronized=true` |
+| Maxwell duplicates, rejects, and retransmission requests | 0 each |
+| Planck feed send failures | 0 |
+
+The load generator used one session over loopback on the Planck host,
+with 1,000 warmup orders and 2,000 timed orders. The market-data leg
+crossed the VPC from Planck to Maxwell. The observed order-response
+latencies were about 215 microseconds at p50 and 335 microseconds at p99
+for that loopback workload.
+
+### Repeat a dev deployment
+
+1. Initialize the dev root against the existing S3 backend and review a
+   saved plan with the `faraday-deploy` profile before applying.
+2. Discover the new instance IDs and private IPs. Wait until both hosts
+   are online in Systems Manager and verify cloud-init and Docker on each.
+3. Build and publish the pinned images. Pull by digest on each host and
+   start Maxwell before Planck using their current private addresses.
+4. Run the smoke workload and compare Planck's published event count with
+   Maxwell's received count and final sequence cursor.
+5. Capture the command outputs and follow the
+   [AWS teardown runbook](operations.md#tear-down-the-aws-dev-stack).
+
+The next AWS checks are order entry from a separate load-generator host,
+UDP retransmission after a controlled gap, and TCP snapshot and replay
+with a final book comparison. Adapt the existing local test harnesses
+for the EC2 network before running those checks.
