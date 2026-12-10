@@ -27,6 +27,20 @@ resource "aws_instance" "application" {
     set -euo pipefail
     dnf install -y docker
     systemctl enable --now docker
+    %{if each.key == "maxwell"~}
+    (
+      echo "=== FARADAY SSM DIAGNOSTICS ==="
+      rpm -q amazon-ssm-agent || true
+      systemctl status amazon-ssm-agent --no-pager || true
+      journalctl -u amazon-ssm-agent -b --no-pager -n 60 || true
+      if command -v ssm-cli >/dev/null 2>&1; then
+        timeout 90s ssm-cli get-diagnostics --output table || true
+      else
+        echo "ssm-cli was not found"
+      fi
+      echo "=== END FARADAY SSM DIAGNOSTICS ==="
+    ) >/dev/console 2>&1
+    %{endif~}
   SCRIPT
 
   tags = {
