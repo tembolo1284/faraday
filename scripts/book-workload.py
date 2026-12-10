@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deterministic Planck v4 order-entry workload; hold session until venue stops."""
 import argparse
+from contextlib import ExitStack
 import csv
 import socket
 import struct
@@ -112,36 +113,75 @@ def workload(client):
             (2, ask2, 'SELL', 20005, 120)]
 
 
+def connect_client(stack, host, port, client_id):
+    sock = stack.enter_context(socket.create_connection((host, port), timeout=10))
+    sock.settimeout(0.2)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    client = Client(sock)
+    client.login(client_id)
+    return client
+
+
+def partial_fill(buyer, seller):
+    price = 10004
+    sell_id = seller.order(1, 1, price, 10)
+    buy_id = buyer.order(1, 0, price, 4)
+
+    sell_report = struct.unpack_from('<QQiII', seller.expect(0x22), 8)
+    buy_report = struct.unpack_from('<QQiII', buyer.expect(0x22), 8)
+    match_id = sell_report[1]
+    require(sell_report == (sell_id, match_id, price, 4, 6) and match_id != 0,
+            f'unexpected seller execution: {sell_report!r}')
+    require(buy_report == (buy_id, match_id, price, 4, 0),
+            f'unexpected buyer execution: {buy_report!r}')
+    return (1, sell_id, 'SELL', price, 6)
+
+
+def hold_until_venue_stops(clients, seconds):
+    deadline = time.monotonic() + seconds
+    active = list(clients)
+    while active and time.monotonic() < deadline:
+        for client in active[:]:
+            try:
+                kind, _ = client.receive(min(deadline, time.monotonic() + 0.2))
+            except EOFError:
+                active.remove(client)
+            except TimeoutError:
+                continue
+            else:
+                raise RuntimeError(f'unexpected report during hold: {kind:#x}')
+    require(not active, 'venue did not close all sessions before hold deadline')
+    print('VENUE_CLOSED', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=9000)
     parser.add_argument('--client-id', type=int, default=1000)
+    parser.add_argument('--two-client', action='store_true')
     parser.add_argument('--expected', type=Path, required=True)
     parser.add_argument('--hold-seconds', type=float, default=120)
     args = parser.parse_args()
     require(args.hold_seconds > 0, 'hold duration must be positive')
     require(not args.expected.exists(), 'expected CSV already exists')
-    with socket.create_connection((args.host, args.port), timeout=10) as sock:
-        sock.settimeout(0.2)
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        client = Client(sock)
-        client.login(args.client_id)
+    with ExitStack() as stack:
+        client = connect_client(stack, args.host, args.port, args.client_id)
+        clients = [client]
         rows = workload(client)
+        if args.two_client:
+            require(0 <= args.client_id < 2**32 - 1, 'second client ID out of range')
+            seller = connect_client(stack, args.host, args.port, args.client_id + 1)
+            clients.append(seller)
+            rows.append(partial_fill(client, seller))
         with args.expected.open('x', newline='', encoding='ascii') as output:
             writer = csv.writer(output, lineterminator='\n')
             writer.writerow(['instrument_id', 'order_id', 'side', 'price_ticks',
                              'remaining_quantity'])
             writer.writerows(sorted(rows))
-        print(f'WORKLOAD_READY resting={len(rows)} accepted={client.client_order}', flush=True)
-        deadline = time.monotonic() + args.hold_seconds
-        try:
-            kind, _ = client.receive(deadline)
-            raise RuntimeError(f'unexpected report during hold: {kind:#x}')
-        except EOFError:
-            print('VENUE_CLOSED', flush=True)
-        except TimeoutError as exc:
-            raise RuntimeError('venue did not stop before hold deadline') from exc
+        accepted = sum(client.client_order for client in clients)
+        print(f'WORKLOAD_READY resting={len(rows)} accepted={accepted}', flush=True)
+        hold_until_venue_stops(clients, args.hold_seconds)
 
 
 if __name__ == '__main__':
