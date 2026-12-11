@@ -1,5 +1,12 @@
+locals {
+  application_repositories = toset(concat(
+    ["maxwell", "planck"],
+    var.enable_execution_test_client ? ["execution-test-client"] : [],
+  ))
+}
+
 resource "aws_ecr_repository" "application" {
-  for_each = toset(["maxwell", "planck"])
+  for_each = local.application_repositories
 
   name                 = "faraday/${each.key}"
   image_tag_mutability = "IMMUTABLE"

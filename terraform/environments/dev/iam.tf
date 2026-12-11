@@ -36,8 +36,7 @@ resource "aws_iam_role_policy" "application_ecr_pull" {
           "ecr:GetDownloadUrlForLayer",
         ]
         Resource = [
-          aws_ecr_repository.application["planck"].arn,
-          aws_ecr_repository.application["maxwell"].arn,
+          for repository in aws_ecr_repository.application : repository.arn
         ]
       },
     ]
