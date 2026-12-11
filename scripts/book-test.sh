@@ -77,8 +77,22 @@ if [[ -n "${ferrumdesk_dir}" ]]; then
     expected_resting=1
 fi
 
+recovery_mode="${FARADAY_BOOK_RECOVERY:-none}"
+case "${recovery_mode}" in
+    none) ;;
+    udp)
+        [[ -n "${ferrumdesk_dir}" ]] ||
+            die 'UDP recovery mode requires FARADAY_FERRUMDESK_DIR'
+        ;;
+    *) die 'FARADAY_BOOK_RECOVERY must be none or udp' ;;
+esac
+
 claim_stack
-start_live_stack
+if [[ "${recovery_mode}" == udp ]]; then
+    start_planck
+else
+    start_live_stack
+fi
 
 # Native Linux Docker bridge: host connects directly to the container IP.
 : >"${ARTIFACT_DIR}/workload.log"
@@ -114,6 +128,11 @@ while ! workload_ready; do
     (( SECONDS < deadline )) || die 'Workload readiness timeout'
     sleep 1
 done
+
+if [[ "${recovery_mode}" == udp ]]; then
+    log 'Ferrumdesk workload complete; starting Maxwell to recover the missed feed'
+    start_maxwell
+fi
 
 # No further trading commands are sent after readiness. Require stable
 # producer and consumer counters across three observations.
@@ -166,9 +185,20 @@ assert_equal 'Maxwell next sequence' "$((published + 1))" "$(summary_value 'Next
 assert_equal 'Maxwell resting orders' "${expected_resting}" "$(summary_value 'Resting orders')"
 assert_equal 'Maxwell synchronized' true "$(summary_value Synchronized)"
 assert_equal 'Maxwell consistency' true "$(summary_value 'Books consistent')"
-assert_equal 'Maxwell watermark' "${published}" "$(summary_value 'Publication watermark')"
-assert_equal 'Maxwell retransmission requests' 0 "$(summary_value 'Retransmission requests')"
-assert_equal 'Planck retransmission requests' 0 "$(planck_feed_stat retransmit_requests)"
+if [[ "${recovery_mode}" == udp ]]; then
+    # The late-start workload is recovered into the book without live publication.
+    assert_equal 'Maxwell watermark after recovery' 0 "$(summary_value 'Publication watermark')"
+else
+    assert_equal 'Maxwell watermark' "${published}" "$(summary_value 'Publication watermark')"
+fi
+if [[ "${recovery_mode}" == udp ]]; then
+    assert_positive 'Maxwell retransmission requests' "$(summary_value 'Retransmission requests')"
+    assert_positive 'Planck retransmission requests' "$(planck_feed_stat retransmit_requests)"
+    assert_positive 'Planck retransmitted events' "$(planck_feed_stat retransmitted)"
+else
+    assert_equal 'Maxwell retransmission requests' 0 "$(summary_value 'Retransmission requests')"
+    assert_equal 'Planck retransmission requests' 0 "$(planck_feed_stat retransmit_requests)"
+fi
 assert_equal 'duplicate events' 0 "$(summary_value 'Duplicate events')"
 assert_equal 'blocked events' 0 "$(summary_value 'Blocked events')"
 assert_equal 'rejected datagrams' 0 "$(summary_value 'Rejected datagrams')"
