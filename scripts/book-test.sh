@@ -60,22 +60,56 @@ COMPOSE=(docker compose -f "${ROOT_DIR}/compose.yaml" -f "${ARTIFACT_DIR}/book.o
 trap book_cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+ferrumdesk_dir="${FARADAY_FERRUMDESK_DIR:-}"
+expected_accepted=11
+expected_trades=3
+expected_resting=6
+
+if [[ -n "${ferrumdesk_dir}" ]]; then
+    require_command cargo
+    [[ -f "${ferrumdesk_dir}/Cargo.toml" ]] || die 'Ferrumdesk Cargo.toml not found'
+    cargo test --manifest-path "${ferrumdesk_dir}/Cargo.toml" \
+        -p fd-portfolio --test planck_live --no-run \
+        >"${ARTIFACT_DIR}/ferrumdesk-build.log" 2>&1 ||
+        die 'Ferrumdesk build failed; inspect ferrumdesk-build.log'
+    expected_accepted=2
+    expected_trades=1
+    expected_resting=1
+fi
+
 claim_stack
 start_live_stack
 
 # Native Linux Docker bridge: host connects directly to the container IP.
 : >"${ARTIFACT_DIR}/workload.log"
-python3 -u scripts/book-workload.py \
-    --host "$(compose_env PLANCK_IP 172.28.0.10)" \
-    --port "$(compose_env PLANCK_ORDER_PORT 9000)" \
-    --two-client \
-    --client-id "${LOADGEN_CLIENT_ID}" \
-    --expected "${ARTIFACT_DIR}/expected.csv" \
-    --hold-seconds "$((STARTUP_TIMEOUT + CONVERGENCE_TIMEOUT + 2 * SHUTDOWN_TIMEOUT + 60))" \
-    >"${ARTIFACT_DIR}/workload.log" 2>&1 &
+if [[ -n "${ferrumdesk_dir}" ]]; then
+    PLANCK_TEST_ADDR="$(compose_env PLANCK_IP 172.28.0.10):$(compose_env PLANCK_ORDER_PORT 9000)" \
+        PLANCK_TEST_READY_FILE="${ARTIFACT_DIR}/expected.csv" \
+        cargo test --manifest-path "${ferrumdesk_dir}/Cargo.toml" \
+            -p fd-portfolio --test planck_live -- --ignored --nocapture \
+        >"${ARTIFACT_DIR}/workload.log" 2>&1 &
+else
+    python3 -u scripts/book-workload.py \
+        --host "$(compose_env PLANCK_IP 172.28.0.10)" \
+        --port "$(compose_env PLANCK_ORDER_PORT 9000)" \
+        --two-client \
+        --client-id "${LOADGEN_CLIENT_ID}" \
+        --expected "${ARTIFACT_DIR}/expected.csv" \
+        --hold-seconds "$((STARTUP_TIMEOUT + CONVERGENCE_TIMEOUT + 2 * SHUTDOWN_TIMEOUT + 60))" \
+        >"${ARTIFACT_DIR}/workload.log" 2>&1 &
+fi
 client_pid=$!
 deadline=$((SECONDS + STARTUP_TIMEOUT))
-while ! grep -q '^WORKLOAD_READY resting=6 accepted=11$' "${ARTIFACT_DIR}/workload.log"; do
+workload_ready() {
+    if [[ -n "${ferrumdesk_dir}" ]]; then
+        [[ -s "${ARTIFACT_DIR}/expected.csv" ]]
+    else
+        grep -qx "WORKLOAD_READY resting=${expected_resting} accepted=${expected_accepted}" \
+            "${ARTIFACT_DIR}/workload.log"
+    fi
+}
+
+while ! workload_ready; do
     kill -0 "${client_pid}" 2>/dev/null || die 'Workload exited before readiness; inspect workload.log'
     (( SECONDS < deadline )) || die 'Workload readiness timeout'
     sleep 1
@@ -97,7 +131,7 @@ while (( SECONDS < deadline )); do
     consumed="$(maxwell_status_stat events || true)"
     next="$(maxwell_status_stat next_expected || true)"
     sync="$(maxwell_status_stat synchronized || true)"
-    if [[ "${published}" =~ ^[1-9][0-9]*$ && "${accepted}" == 11 && "${resting}" == 6 &&
+    if [[ "${published}" =~ ^[1-9][0-9]*$ && "${accepted}" == "${expected_accepted}" && "${resting}" == "${expected_resting}" &&
           "${consumed}" == "${published}" && "${next}" == "$((published + 1))" && "${sync}" == true ]]; then
         if [[ "${published}" == "${previous}" ]]; then
             stable=$((stable + 1))
@@ -112,7 +146,7 @@ while (( SECONDS < deadline )); do
     sleep 1
 done
 (( stable >= 3 )) || die 'Books did not converge at the nonempty boundary'
-log "Quiescent boundary: ${published} events, six resting orders"
+log "Quiescent boundary: ${published} events, ${expected_resting} resting order(s)"
 
 # Maxwell first; Planck matching stops before gateway teardown.
 stop_service maxwell
@@ -122,14 +156,14 @@ wait "${client_pid}" || die 'Workload did not observe clean connection closure'
 client_pid=''
 collect_logs
 assert_clean_shutdown
-assert_equal 'accepted orders' 11 "$(planck_engine_stat accepted)"
-assert_equal 'trades' 3 "$(planck_engine_stat trades)"
-assert_equal 'Planck resting orders' 6 "$(planck_engine_stat resting)"
+assert_equal 'accepted orders' "${expected_accepted}" "$(planck_engine_stat accepted)"
+assert_equal 'trades' "${expected_trades}" "$(planck_engine_stat trades)"
+assert_equal 'Planck resting orders' "${expected_resting}" "$(planck_engine_stat resting)"
 assert_equal 'disconnect cancellations' 0 "$(planck_engine_stat disconnect_cancels)"
 assert_equal 'final published events' "${published}" "$(planck_feed_stat messages)"
 assert_equal 'Maxwell events' "${published}" "$(summary_value 'Events consumed')"
 assert_equal 'Maxwell next sequence' "$((published + 1))" "$(summary_value 'Next upstream sequence')"
-assert_equal 'Maxwell resting orders' 6 "$(summary_value 'Resting orders')"
+assert_equal 'Maxwell resting orders' "${expected_resting}" "$(summary_value 'Resting orders')"
 assert_equal 'Maxwell synchronized' true "$(summary_value Synchronized)"
 assert_equal 'Maxwell consistency' true "$(summary_value 'Books consistent')"
 assert_equal 'Maxwell watermark' "${published}" "$(summary_value 'Publication watermark')"
@@ -146,5 +180,6 @@ for service in planck maxwell; do
     python3 scripts/book-verify.py "${ARTIFACT_DIR}/expected.csv" "${ARTIFACT_DIR}/${service}.csv" | tee "${ARTIFACT_DIR}/verify-${service}.log"
 done
 python3 scripts/book-verify.py "${ARTIFACT_DIR}/planck.csv" "${ARTIFACT_DIR}/maxwell.csv" | tee "${ARTIFACT_DIR}/verify-pair.log"
-printf 'accepted_orders=11\nexecuted_trades=3\nresting_orders=6\npublished_events=%s\nresult=passed\n' "${published}" >"${ARTIFACT_DIR}/results.env"
+printf 'accepted_orders=%s\nexecuted_trades=%s\nresting_orders=%s\npublished_events=%s\nresult=passed\n' \
+    "${expected_accepted}" "${expected_trades}" "${expected_resting}" "${published}" >"${ARTIFACT_DIR}/results.env"
 
