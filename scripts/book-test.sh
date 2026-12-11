@@ -38,7 +38,10 @@ assert_at_least 'band ticks' 20006 "${MARKET_BAND_TICKS}"
 
 # Derive commands from the resolved base configuration, preserving all flags.
 "${COMPOSE[@]}" config --format json >"${ARTIFACT_DIR}/base.json"
-python3 - "${ARTIFACT_DIR}" <<'PY'
+python3 - "${ARTIFACT_DIR}" "${FARADAY_BOOK_RECOVERY:-none}" \
+    "$(compose_env PLANCK_IP 172.28.0.10)" \
+    "$(compose_env PLANCK_RETRANSMIT_PORT 30000)" \
+    "$(compose_env PLANCK_RECOVERY_PORT 30002)" <<'PY'
 import json
 import pathlib
 import sys
@@ -51,6 +54,14 @@ for name in ('planck', 'maxwell'):
         raise SystemExit(f'Unexpected command for {name}')
     if name == 'planck' and '--recovery' in command:
         raise SystemExit('Disable TCP recovery for this baseline test')
+    if sys.argv[2] == 'tcp':
+        planck_ip, udp_port, tcp_port = sys.argv[3:]
+        if name == 'planck':
+            command = command.copy()
+            command[command.index('--retransmit') + 1] = f'127.0.0.1:{udp_port}'
+            command += ['--recovery', f'0.0.0.0:{tcp_port}']
+        else:
+            command = command + ['--tcp-recovery', f'{planck_ip}:{tcp_port}']
     services[name] = {'command': command + ['--book-export', f'/var/lib/{name}/book.csv']}
 (root / 'book.override.json').write_text(json.dumps({'services': services}, indent=2))
 PY
@@ -80,15 +91,15 @@ fi
 recovery_mode="${FARADAY_BOOK_RECOVERY:-none}"
 case "${recovery_mode}" in
     none) ;;
-    udp)
+    udp|tcp)
         [[ -n "${ferrumdesk_dir}" ]] ||
-            die 'UDP recovery mode requires FARADAY_FERRUMDESK_DIR'
+            die 'Recovery mode requires FARADAY_FERRUMDESK_DIR'
         ;;
-    *) die 'FARADAY_BOOK_RECOVERY must be none or udp' ;;
+    *) die 'FARADAY_BOOK_RECOVERY must be none, udp, or tcp' ;;
 esac
 
 claim_stack
-if [[ "${recovery_mode}" == udp ]]; then
+if [[ "${recovery_mode}" != none ]]; then
     start_planck
 else
     start_live_stack
@@ -129,7 +140,7 @@ while ! workload_ready; do
     sleep 1
 done
 
-if [[ "${recovery_mode}" == udp ]]; then
+if [[ "${recovery_mode}" != none ]]; then
     log 'Ferrumdesk workload complete; starting Maxwell to recover the missed feed'
     start_maxwell
 fi
@@ -150,8 +161,12 @@ while (( SECONDS < deadline )); do
     consumed="$(maxwell_status_stat events || true)"
     next="$(maxwell_status_stat next_expected || true)"
     sync="$(maxwell_status_stat synchronized || true)"
+    expected_consumed="${published}"
+    if [[ "${recovery_mode}" == tcp ]]; then
+        expected_consumed=0
+    fi
     if [[ "${published}" =~ ^[1-9][0-9]*$ && "${accepted}" == "${expected_accepted}" && "${resting}" == "${expected_resting}" &&
-          "${consumed}" == "${published}" && "${next}" == "$((published + 1))" && "${sync}" == true ]]; then
+          "${consumed}" == "${expected_consumed}" && "${next}" == "$((published + 1))" && "${sync}" == true ]]; then
         if [[ "${published}" == "${previous}" ]]; then
             stable=$((stable + 1))
         else
@@ -180,12 +195,12 @@ assert_equal 'trades' "${expected_trades}" "$(planck_engine_stat trades)"
 assert_equal 'Planck resting orders' "${expected_resting}" "$(planck_engine_stat resting)"
 assert_equal 'disconnect cancellations' 0 "$(planck_engine_stat disconnect_cancels)"
 assert_equal 'final published events' "${published}" "$(planck_feed_stat messages)"
-assert_equal 'Maxwell events' "${published}" "$(summary_value 'Events consumed')"
+assert_equal 'Maxwell events' "${expected_consumed}" "$(summary_value 'Events consumed')"
 assert_equal 'Maxwell next sequence' "$((published + 1))" "$(summary_value 'Next upstream sequence')"
 assert_equal 'Maxwell resting orders' "${expected_resting}" "$(summary_value 'Resting orders')"
 assert_equal 'Maxwell synchronized' true "$(summary_value Synchronized)"
 assert_equal 'Maxwell consistency' true "$(summary_value 'Books consistent')"
-if [[ "${recovery_mode}" == udp ]]; then
+if [[ "${recovery_mode}" != none ]]; then
     # The late-start workload is recovered into the book without live publication.
     assert_equal 'Maxwell watermark after recovery' 0 "$(summary_value 'Publication watermark')"
 else
@@ -195,6 +210,13 @@ if [[ "${recovery_mode}" == udp ]]; then
     assert_positive 'Maxwell retransmission requests' "$(summary_value 'Retransmission requests')"
     assert_positive 'Planck retransmission requests' "$(planck_feed_stat retransmit_requests)"
     assert_positive 'Planck retransmitted events' "$(planck_feed_stat retransmitted)"
+elif [[ "${recovery_mode}" == tcp ]]; then
+    assert_positive 'Maxwell UDP requests before fallback' "$(summary_value 'Retransmission requests')"
+    assert_equal 'Planck UDP requests received' 0 "$(planck_feed_stat retransmit_requests)"
+    assert_equal 'Planck UDP events retransmitted' 0 "$(planck_feed_stat retransmitted)"
+    assert_equal 'Planck TCP snapshots made' 1 "$(planck_stat recovery made)"
+    assert_equal 'Maxwell snapshot resynchronizations' 1 "$(summary_value 'Resynchronizations')"
+    assert_equal 'Planck TCP replays' 0 "$(planck_stat recovery replays)"
 else
     assert_equal 'Maxwell retransmission requests' 0 "$(summary_value 'Retransmission requests')"
     assert_equal 'Planck retransmission requests' 0 "$(planck_feed_stat retransmit_requests)"
