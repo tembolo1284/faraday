@@ -64,6 +64,7 @@ class RecoveryGate:
         snapshot_rows=1,
         hold_timeout=4.0,
         io_timeout=3.0,
+        strict_wire=False,
     ):
         if mode not in ("replay", "concurrent-book"):
             raise ValueError(f"Invalid mode: {mode}")
@@ -84,6 +85,7 @@ class RecoveryGate:
         self.snapshot_rows = snapshot_rows
         self.hold_timeout = hold_timeout
         self.io_timeout = io_timeout
+        self.strict_wire = strict_wire
 
         self.stop_event = threading.Event()
         self.held = threading.Event()
@@ -260,6 +262,9 @@ class RecoveryGate:
                         downstream
                     )
 
+                    if self.strict_wire:
+                        protocol.validate_wire_frame(request)
+
                     upstream.sendall(request.data)
 
                     first = protocol.read_frame(upstream)
@@ -293,6 +298,12 @@ class RecoveryGate:
             first,
             expected_rows=self.snapshot_rows,
         )
+
+        if self.strict_wire:
+            protocol.validate_wire_response(
+                snapshot.payload,
+                snapshot=True,
+            )
 
         with self.lock:
             self.stats["checkpoint"] = snapshot.checkpoint
@@ -351,6 +362,17 @@ class RecoveryGate:
                     "No post-snapshot event was forwarded"
                 )
 
+        if self.strict_wire:
+            # Preserve the heartbeat settling interval
+            # used by the reference replay harness.
+            if self.stop_event.wait(0.25):
+                return
+
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    "Snapshot gate deadline expired"
+                )
+
         downstream.sendall(snapshot.payload)
 
         with self.lock:
@@ -376,6 +398,11 @@ class RecoveryGate:
         replay = protocol.read_replay(
             upstream, first
         )
+
+        if self.strict_wire:
+            protocol.validate_wire_response(
+                replay.payload
+            )
 
         downstream.sendall(replay.payload)
 
@@ -463,6 +490,12 @@ def main():
     )
     parser.add_argument(
         "--io-timeout", type=float, default=3.0
+    )
+
+    parser.add_argument(
+        "--strict-wire",
+        action="store_true",
+        help="Validate actual Planck v4 wire frames",
     )
 
     args = parser.parse_args()

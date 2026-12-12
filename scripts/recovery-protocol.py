@@ -245,3 +245,116 @@ def read_replay(sock, first, max_events=65536):
         count=count,
         payload=bytes(payload),
     )
+
+
+# Planck protocol v4.
+# See wire/recovery.hpp and wire/market_data.hpp.
+
+WIRE_SIZES = {
+    0x40: 32,
+    0x41: 40,
+    0x42: 24,
+    0x50: 8,
+    0x51: 24,
+    0x52: 24,
+    0x53: 16,
+    0x54: 24,
+    0x55: 8,
+}
+
+
+def validate_wire_frame(frame):
+    """Validate a frame against the actual Planck wire layout."""
+
+    expected = WIRE_SIZES.get(frame.kind)
+
+    if expected is None or len(frame.data) != expected:
+        raise ProtocolError(
+            f"Invalid wire size/type: "
+            f"{frame.kind:#x}/{len(frame.data)}"
+        )
+
+    if frame.kind in (0x50, 0x51):
+        if struct.unpack_from("<HH", frame.data, 4) != (4, 0):
+            raise ProtocolError(
+                "Invalid recovery version/stream"
+            )
+
+    elif frame.kind in (0x52, 0x53, 0x54):
+        if struct.unpack_from("<I", frame.data, 4)[0] != 0:
+            raise ProtocolError(
+                "Invalid recovery stream/reserved"
+            )
+
+    if frame.kind in (0x51, 0x52, 0x54):
+        if struct.unpack_from("<I", frame.data, 20)[0]:
+            raise ProtocolError(
+                "Invalid trailing reserved field"
+            )
+
+    return frame
+
+
+def validate_wire_response(payload, snapshot=False):
+    """Validate all frames in a complete recovery response."""
+
+    import io
+
+    class Reader:
+        def __init__(self):
+            self.stream = io.BytesIO(payload)
+
+        def recv(self, size):
+            return self.stream.read(size)
+
+    reader = Reader()
+
+    first = validate_wire_frame(
+        read_frame(reader)
+    )
+
+    require_kind(
+        first,
+        RecoveryKind.SNAPSHOT_BEGIN
+        if snapshot
+        else RecoveryKind.REPLAY_BEGIN,
+    )
+
+    count = struct.unpack_from(
+        "<I", first.data, 16
+    )[0]
+
+    allowed = (
+        (0x40,)
+        if snapshot
+        else (0x40, 0x41, 0x42)
+    )
+
+    for _ in range(count):
+        row = validate_wire_frame(
+            read_frame(reader)
+        )
+
+        if row.kind not in allowed:
+            raise ProtocolError(
+                "Invalid recovery market data kind"
+            )
+
+    if snapshot:
+        end = validate_wire_frame(
+            read_frame(reader)
+        )
+
+        require_kind(
+            end, RecoveryKind.SNAPSHOT_END
+        )
+
+        if end.data[8:16] != first.data[8:16]:
+            raise ProtocolError(
+                "Snapshot end checkpoint mismatch"
+            )
+
+    if reader.recv(1):
+        raise ProtocolError(
+            "Trailing recovery bytes"
+        )
