@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run live execution and UDP recovery tests on existing Faraday EC2 hosts."""
+"""Run live execution and recovery tests on existing Faraday EC2 hosts."""
 
 import argparse
 import csv
@@ -176,7 +176,11 @@ def require_summary(log, key, expected=None, positive=False):
     return value
 
 
-def verify_udp_recovery(runner, logs):
+def verify_recovery(runner, logs, mode):
+    if mode not in ("late-start-udp", "late-start-tcp"):
+        raise ValueError(f"Unsupported recovery mode: {mode}")
+
+    tcp = mode == "late-start-tcp"
     planck = logs["planck"]
     maxwell = logs["maxwell"]
 
@@ -191,14 +195,18 @@ def verify_udp_recovery(runner, logs):
     require_stat(planck, "stats feed ", "messages", 2)
 
     planck_requests = require_stat(
-        planck, "stats feed ", "retransmit_requests", positive=True
+        planck, "stats feed ", "retransmit_requests",
+        expected=0 if tcp else None,
+        positive=not tcp,
     )
     retransmitted = require_stat(
-        planck, "stats feed ", "retransmitted", positive=True
+        planck, "stats feed ", "retransmitted",
+        expected=0 if tcp else None,
+        positive=not tcp,
     )
 
     for key, expected in {
-        "Events consumed": 2,
+        "Events consumed": 0 if tcp else 2,
         "Next upstream sequence": 3,
         "Resting orders": 1,
         "Synchronized": "true",
@@ -216,7 +224,7 @@ def verify_udp_recovery(runner, logs):
     )
 
     evidence = {
-        "mode": "late-start-udp",
+        "mode": mode,
         "accepted_orders": 2,
         "executed_trades": 1,
         "resting_orders": 1,
@@ -229,12 +237,35 @@ def verify_udp_recovery(runner, logs):
         "recovery_verified": True,
     }
 
+    if tcp:
+        snapshots = require_stat(
+            planck, "stats recovery ", "made", expected=1
+        )
+        replays = require_stat(
+            planck, "stats recovery ", "replays", expected=0
+        )
+        resynchronizations = require_summary(
+            maxwell, "Resynchronizations", expected=1
+        )
+
+        evidence.update({
+            "planck_tcp_snapshots": snapshots,
+            "planck_tcp_replays": replays,
+            "maxwell_resynchronizations": int(resynchronizations),
+        })
+
     (runner.artifacts / "recovery.json").write_text(
         json.dumps(evidence, indent=2) + "\n"
     )
 
 
 def run_test(runner, manifest, mode="live"):
+    if mode not in ("live", "late-start-udp", "late-start-tcp"):
+        raise ValueError(f"Unsupported execution mode: {mode}")
+
+    tcp = mode == "late-start-tcp"
+    recovery = mode != "live"
+
     images = {}
     for app, key in MANIFEST_KEYS.items():
         image = manifest[key]
@@ -282,6 +313,11 @@ done' sh {shlex.quote(CONTAINERS[app])} {shlex.quote(pattern)}
 """)
 
     def start_maxwell():
+        recovery_args = (
+            ["--tcp-recovery", f"{planck_ip}:30002"]
+            if tcp else []
+        )
+
         start("maxwell", [
             "run", "--feed", "planck", "--listen", "0.0.0.0:9100",
             "--retransmit", f"{planck_ip}:30000", "--stream-id", "0",
@@ -289,20 +325,28 @@ done' sh {shlex.quote(CONTAINERS[app])} {shlex.quote(pattern)}
             "--max-orders", "65536", "--request-batch", "128",
             "--status-interval-ms", "1000",
             "--book-export", "/var/lib/maxwell/book.csv",
-        ])
+        ] + recovery_args)
         wait_for_log("maxwell", r"Maxwell server listening", "maxwell-ready")
 
     try:
         if mode == "live":
             start_maxwell()
 
+        retransmit_address = (
+            "127.0.0.1:30000" if tcp else "0.0.0.0:30000"
+        )
+        recovery_args = (
+            ["--recovery", "0.0.0.0:30002"]
+            if tcp else []
+        )
+
         start("planck", [
             "--listen", "0.0.0.0:9000", "--feed", f"{maxwell_ip}:9100",
-            "--retransmit", "0.0.0.0:30000", "--shards", "1",
+            "--retransmit", retransmit_address, "--shards", "1",
             "--symbols", "8", "--band-low", "0", "--band-ticks", "65536",
             "--orders", "1048576", "--stats", "1", "--huge", "off",
             "--idle", "sleep", "--book-export", "/var/lib/planck/book.csv",
-        ])
+        ] + recovery_args)
         wait_for_log("planck", r"^ready$", "planck-ready")
 
         client = "execution-test-client"
@@ -327,7 +371,7 @@ cat {ready_dir}/expected.csv
             raise RuntimeError(f"Unexpected Ferrumdesk book: {expected!r}")
         (runner.artifacts / "expected.csv").write_text(expected)
 
-        if mode == "late-start-udp":
+        if recovery:
             # Confirm that the historical workload was published before
             # Maxwell starts. No additional orders are required.
             wait_for_log(
@@ -340,10 +384,13 @@ cat {ready_dir}/expected.csv
         else:
             requests_pattern = "0"
 
+        expected_consumed = 0 if tcp else 2
+
         wait_for_log(
             "maxwell",
             r"synchronized=true next_expected=3 "
-            r".*events=2 duplicates=0 rejected=0 retransmit_requests="
+            + rf".*events={expected_consumed} "
+            + r"duplicates=0 rejected=0 retransmit_requests="
             + requests_pattern + "$",
             "maxwell-converged",
         )
@@ -363,15 +410,15 @@ docker cp {name}:/var/lib/{app}/book.csv - | tar -xO
             if list(csv.DictReader(io.StringIO(book))) != rows:
                 raise RuntimeError(f"{app} book differs from expected.csv")
 
-            if mode == "late-start-udp":
+            if recovery:
                 logs[app] = runner.remote(
                     ids[app], f"logs-{app}",
                     f"docker logs --tail 60 {name} 2>&1",
                 )
                 (runner.artifacts / f"{app}.log").write_text(logs[app])
 
-        if mode == "late-start-udp":
-            verify_udp_recovery(runner, logs)
+        if recovery:
+            verify_recovery(runner, logs, mode)
 
         runner.remote(ids[client], "client-result", f"""
 exit_code="$(timeout 20s docker wait {CONTAINERS[client]})"
@@ -414,7 +461,7 @@ def main():
     parser.add_argument("--profile", default="faraday-deploy")
     parser.add_argument(
         "--mode",
-        choices=("live", "late-start-udp"),
+        choices=("live", "late-start-udp", "late-start-tcp"),
         default="live",
         help="Execution test mode (default: live)",
     )
