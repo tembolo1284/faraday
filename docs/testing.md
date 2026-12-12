@@ -208,3 +208,36 @@ Further validation should cover:
 - Independent FIFO verification.
 - Downstream client recovery.
 - Cross-instance AWS networking.
+
+## Ferrumdesk execution and recovery tests
+
+Run from the Faraday repository root with a local Docker daemon and the
+pinned Planck and Maxwell images. The first three cases build the
+Ferrumdesk test through Cargo. The TCP replay harness uses the executable
+produced by `scripts/build-planck-live.sh` in the Ferrumdesk checkout.
+
+```bash
+desk="$HOME/rust-workspace/ferrumdesk"
+client="$desk/target/faraday/planck-live-linux-amd64"
+
+FARADAY_FERRUMDESK_DIR="$desk" ./scripts/book-test.sh
+FARADAY_FERRUMDESK_DIR="$desk" FARADAY_BOOK_RECOVERY=udp ./scripts/book-test.sh
+FARADAY_FERRUMDESK_DIR="$desk" FARADAY_BOOK_RECOVERY=tcp ./scripts/book-test.sh
+
+FARADAY_PLANCK_LIVE_BIN="$client" ./scripts/tcp-recovery-replay-test.sh replay
+FARADAY_PLANCK_LIVE_BIN="$client" FARADAY_REPLAY_FILL=1 \
+    ./scripts/tcp-recovery-replay-test.sh replay
+```
+
+| Case | Expected result |
+|---|---|
+| Live partial fill | Two accepted orders, one trade, and a resting sell of six units at 10,004 |
+| UDP catch-up | Maxwell requests and consumes both missed events. Final cursor is 3 and the live publication watermark is 0 |
+| TCP snapshot fallback | UDP requests go unanswered. Maxwell installs one snapshot and reaches cursor 3 with zero individually consumed historical events |
+| TCP replay with resting bid | One event is replayed. The original six-unit sell and the new non-crossing bid are both present |
+| TCP replay with second fill | One event is replayed. The original sell has four units remaining. Ferrumdesk shows seller −6, buyer +6, and four booked fills after duplicate delivery |
+
+For replay runs, inspect `harness.log`, `ferrumdesk.log`, `gate.json`,
+`results.env`, and the three book CSVs in the printed artifacts directory.
+Run the harnesses sequentially because the replay proxy uses fixed local ports.
+These tests run locally without AWS resources.

@@ -50,6 +50,15 @@ if [[ -n "$ferrumdesk_bin" ]]; then
 fi
 final_orders=$((snapshot_orders + 1))
 final_rows=$((snapshot_rows + 1))
+case "${FARADAY_REPLAY_FILL:-0}" in
+    0) ;;
+    1)
+        [[ -n "$ferrumdesk_bin" && "$mode" == replay ]] ||
+            die 'Fill mode requires the Ferrumdesk binary and replay mode'
+        final_rows="$snapshot_rows"
+        ;;
+    *) die 'FARADAY_REPLAY_FILL must be 0 or 1' ;;
+esac
 assert_equal 'Single shard' 1 "$(compose_env PLANCK_SHARDS 1)"
 assert_at_least 'Instruments' 2 "$MARKET_SYMBOLS"
 assert_equal 'Band low' 0 "$MARKET_BAND_LOW"
@@ -108,6 +117,8 @@ p=pathlib.Path(sys.argv[1]); mode=sys.argv[2]
 ferrumdesk_bin = sys.argv[4]
 snapshot_rows = int(sys.argv[5])
 ferrumdesk = None
+fill_during_replay = os.environ.get('FARADAY_REPLAY_FILL') == '1'
+fill_gate = p / 'ferrumdesk-fill.go'
 spec=importlib.util.spec_from_file_location('book_workload', pathlib.Path(sys.argv[3])/'book-workload.py')
 b=importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
 cfg=json.loads((p/'proxy.json').read_text())
@@ -187,6 +198,9 @@ with socket.create_connection((recovery[0],cfg['order_port']),timeout=5) as sock
         env = dict(os.environ,
                    PLANCK_TEST_ADDR=f"{recovery[0]}:{cfg['order_port']}",
                    PLANCK_TEST_READY_FILE=str(ready_path))
+        env.pop('PLANCK_TEST_FILL_GATE', None)
+        if fill_during_replay:
+            env['PLANCK_TEST_FILL_GATE'] = str(fill_gate)
         with (p / 'ferrumdesk.log').open('x') as log:
             ferrumdesk = subprocess.Popen(
                 [ferrumdesk_bin, '--ignored', '--exact',
@@ -220,10 +234,32 @@ with socket.create_connection((recovery[0],cfg['order_port']),timeout=5) as sock
     while not held.is_set(): tick()
     # The actual venue snapshot is complete but Maxwell has not received it.
     # Add a new non-crossing order while recovery is outstanding.
-    oid=client.order(1,0,9997,35); rows.append((1,oid,'BUY',9997,35)); changed.set()
+    deadline = time.monotonic() + 2.8
+    if fill_during_replay:
+        changed.set()
+        fill_gate.touch()
+        final_book = fill_gate.with_suffix('.csv')
+        fill_deadline = time.monotonic() + 2
+        while not final_book.exists():
+            if ferrumdesk.poll() is not None:
+                raise RuntimeError('Ferrumdesk failed during the gated fill; see ferrumdesk.log')
+            if time.monotonic() >= fill_deadline:
+                raise TimeoutError('Ferrumdesk final book did not arrive before snapshot release')
+            tick()
+        with final_book.open(newline='') as expected:
+            final = [
+                (int(row['instrument_id']), int(row['order_id']), row['side'],
+                 int(row['price_ticks']), int(row['remaining_quantity']))
+                for row in csv.DictReader(expected)
+            ]
+        if final != [(*rows[0][:4], 4)]:
+            raise RuntimeError(f'unexpected book after gated fill: {final!r}')
+        rows = final
+    else:
+        oid=client.order(1,0,9997,35); rows.append((1,oid,'BUY',9997,35))
+    changed.set()
     with (p/'expected.csv').open('x',newline='') as f:
         writer=csv.writer(f,lineterminator='\n'); writer.writerow(['instrument_id','order_id','side','price_ticks','remaining_quantity']); writer.writerows(sorted(rows))
-    deadline=time.monotonic()+2.8
     while not watermark.is_set():
         if time.monotonic()>deadline: raise TimeoutError('no post-snapshot heartbeat')
         tick()
