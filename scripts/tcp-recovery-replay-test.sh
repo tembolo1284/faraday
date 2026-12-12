@@ -134,7 +134,10 @@ def guarded(fn):
         traceback.print_exc(); os._exit(1)
 
 udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); udp.bind((gateway,39100))
-listener=socket.socket(); listener.bind((gateway,39102)); listener.listen(8)
+listener = socket.socket()
+listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+listener.bind((gateway, 39102))
+listener.listen(8)
 def relay():
     global dropped,forwarded
     while True:
