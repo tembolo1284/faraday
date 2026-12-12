@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Ferrumdesk partial-fill test on three existing Faraday EC2 hosts."""
+"""Run live execution and UDP recovery tests on existing Faraday EC2 hosts."""
 
 import argparse
 import csv
@@ -138,7 +138,103 @@ def docker_run(name, image, args=(), options=(), label=""):
     ])
 
 
-def run_test(runner, manifest):
+def require_stat(log, prefix, key, expected=None, positive=False):
+    lines = [line for line in log.splitlines() if line.startswith(prefix)]
+    if not lines:
+        raise RuntimeError(f"Missing statistics prefix: {prefix!r}")
+
+    match = re.search(
+        rf"(?:^|\s){re.escape(key)}=([0-9]+)(?:\s|$)",
+        lines[-1],
+    )
+    if match is None:
+        raise RuntimeError(f"Missing statistic: {prefix}{key}")
+
+    value = int(match.group(1))
+    if expected is not None and value != expected:
+        raise RuntimeError(f"{key}: expected {expected}, got {value}")
+    if positive and value <= 0:
+        raise RuntimeError(f"{key}: expected positive value, got {value}")
+    return value
+
+
+def require_summary(log, key, expected=None, positive=False):
+    prefix = f"{key}: "
+    values = [
+        line[len(prefix):].strip()
+        for line in log.splitlines()
+        if line.startswith(prefix)
+    ]
+    if not values:
+        raise RuntimeError(f"Missing Maxwell summary: {key}")
+
+    value = values[-1]
+    if expected is not None and value != str(expected):
+        raise RuntimeError(f"{key}: expected {expected}, got {value}")
+    if positive and (not value.isdecimal() or int(value) <= 0):
+        raise RuntimeError(f"{key}: expected positive value, got {value}")
+    return value
+
+
+def verify_udp_recovery(runner, logs):
+    planck = logs["planck"]
+    maxwell = logs["maxwell"]
+
+    for key, expected in {
+        "accepted": 2,
+        "trades": 1,
+        "resting": 1,
+        "disconnect_cancels": 0,
+    }.items():
+        require_stat(planck, "stats engine ", key, expected)
+
+    require_stat(planck, "stats feed ", "messages", 2)
+
+    planck_requests = require_stat(
+        planck, "stats feed ", "retransmit_requests", positive=True
+    )
+    retransmitted = require_stat(
+        planck, "stats feed ", "retransmitted", positive=True
+    )
+
+    for key, expected in {
+        "Events consumed": 2,
+        "Next upstream sequence": 3,
+        "Resting orders": 1,
+        "Synchronized": "true",
+        "Books consistent": "true",
+        "Publication watermark": 0,
+        "Duplicate events": 0,
+        "Blocked events": 0,
+        "Rejected datagrams": 0,
+        "Foreign datagrams": 0,
+    }.items():
+        require_summary(maxwell, key, expected)
+
+    maxwell_requests = require_summary(
+        maxwell, "Retransmission requests", positive=True
+    )
+
+    evidence = {
+        "mode": "late-start-udp",
+        "accepted_orders": 2,
+        "executed_trades": 1,
+        "resting_orders": 1,
+        "published_events": 2,
+        "next_upstream_sequence": 3,
+        "publication_watermark": 0,
+        "planck_retransmission_requests": planck_requests,
+        "planck_retransmitted_events": retransmitted,
+        "maxwell_retransmission_requests": int(maxwell_requests),
+        "recovery_verified": True,
+    }
+
+    (runner.artifacts / "recovery.json").write_text(
+        json.dumps(evidence, indent=2) + "\n"
+    )
+
+
+def run_test(runner, manifest, mode="live"):
     images = {}
     for app, key in MANIFEST_KEYS.items():
         image = manifest[key]
@@ -185,7 +281,7 @@ timeout 30s sh -c 'until docker logs --tail 30 "$1" 2>&1 | grep -Eq "$2"; do
 done' sh {shlex.quote(CONTAINERS[app])} {shlex.quote(pattern)}
 """)
 
-    try:
+    def start_maxwell():
         start("maxwell", [
             "run", "--feed", "planck", "--listen", "0.0.0.0:9100",
             "--retransmit", f"{planck_ip}:30000", "--stream-id", "0",
@@ -195,6 +291,10 @@ done' sh {shlex.quote(CONTAINERS[app])} {shlex.quote(pattern)}
             "--book-export", "/var/lib/maxwell/book.csv",
         ])
         wait_for_log("maxwell", r"Maxwell server listening", "maxwell-ready")
+
+    try:
+        if mode == "live":
+            start_maxwell()
 
         start("planck", [
             "--listen", "0.0.0.0:9000", "--feed", f"{maxwell_ip}:9100",
@@ -227,12 +327,28 @@ cat {ready_dir}/expected.csv
             raise RuntimeError(f"Unexpected Ferrumdesk book: {expected!r}")
         (runner.artifacts / "expected.csv").write_text(expected)
 
+        if mode == "late-start-udp":
+            # Confirm that the historical workload was published before
+            # Maxwell starts. No additional orders are required.
+            wait_for_log(
+                "planck",
+                r"^stats feed .*messages=2( |$)",
+                "planck-historical-published",
+            )
+            start_maxwell()
+            requests_pattern = r"[1-9][0-9]*"
+        else:
+            requests_pattern = "0"
+
         wait_for_log(
             "maxwell",
-            r"synchronized=true next_expected=3 .*events=2 duplicates=0 rejected=0 retransmit_requests=0$",
+            r"synchronized=true next_expected=3 "
+            r".*events=2 duplicates=0 rejected=0 retransmit_requests="
+            + requests_pattern + "$",
             "maxwell-converged",
         )
 
+        logs = {}
         for app in ("maxwell", "planck"):
             name = CONTAINERS[app]
             runner.remote(ids[app], f"stop-{app}", f"""
@@ -246,6 +362,16 @@ docker cp {name}:/var/lib/{app}/book.csv - | tar -xO
             (runner.artifacts / f"{app}.csv").write_text(book)
             if list(csv.DictReader(io.StringIO(book))) != rows:
                 raise RuntimeError(f"{app} book differs from expected.csv")
+
+            if mode == "late-start-udp":
+                logs[app] = runner.remote(
+                    ids[app], f"logs-{app}",
+                    f"docker logs --tail 60 {name} 2>&1",
+                )
+                (runner.artifacts / f"{app}.log").write_text(logs[app])
+
+        if mode == "late-start-udp":
+            verify_udp_recovery(runner, logs)
 
         runner.remote(ids[client], "client-result", f"""
 exit_code="$(timeout 20s docker wait {CONTAINERS[client]})"
@@ -269,7 +395,15 @@ fi
             except Exception as error:
                 print(f"Cleanup failed for {app}: {error}", file=os.sys.stderr)
 
-    print(f"PASS: Ferrumdesk, Planck, and Maxwell agree on 6 units at 10004")
+    (runner.artifacts / "results.env").write_text(
+        f"mode={mode}\n"
+        "accepted_orders=2\n"
+        "executed_trades=1\n"
+        "resting_orders=1\n"
+        "published_events=2\n"
+        "result=passed\n"
+    )
+    print(f"PASS [{mode}]: Ferrumdesk, Planck, and Maxwell agree on 6 units at 10004")
     print(f"Artifacts: {runner.artifacts}")
 
 
@@ -278,10 +412,16 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("artifacts", type=Path, help="New directory for test evidence")
     parser.add_argument("--profile", default="faraday-deploy")
+    parser.add_argument(
+        "--mode",
+        choices=("live", "late-start-udp"),
+        default="live",
+        help="Execution test mode (default: live)",
+    )
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text())
     args.artifacts.mkdir(parents=True, exist_ok=False)
-    run_test(Runner(args.profile, args.artifacts), manifest)
+    run_test(Runner(args.profile, args.artifacts), manifest, args.mode)
 
 
 if __name__ == "__main__":
