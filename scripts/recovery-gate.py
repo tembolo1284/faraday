@@ -190,7 +190,15 @@ class RecoveryGate:
                     self.errors.append(
                         f"{type(error).__name__}: {error}"
                     )
-                self.stop_event.set()
+                    evidence = dict(self.stats)
+                    evidence["errors"] = list(self.errors)
+
+                    try:
+                        self.write_json(
+                            "gate-failure.json", evidence
+                        )
+                    finally:
+                        self.stop_event.set()
 
     def relay(self):
         while not self.stop_event.is_set():

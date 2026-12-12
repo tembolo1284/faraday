@@ -153,15 +153,19 @@ class RecoveryController:
         )
 
     def check_gate_health(self):
-        final = self.gate_dir / "gate-final.json"
+        for name in (
+            "gate-failure.json",
+            "gate-final.json",
+        ):
+            path = self.gate_dir / name
 
-        if final.exists():
-            evidence = read_json(final)
+            if path.exists():
+                evidence = read_json(path)
 
-            raise ControllerError(
-                "Recovery gate stopped during coordination: "
-                f"{evidence.get('errors', [])}"
-            )
+                raise ControllerError(
+                    "Recovery gate stopped during coordination: "
+                    f"{evidence.get('errors', [])}"
+                )
 
     def wait_for(self, condition, deadline, description):
         while True:
@@ -201,6 +205,7 @@ class RecoveryController:
             self.gate_dir / "released",
             self.gate_dir / "replay-forwarded",
             self.gate_dir / "gate-final.json",
+            self.gate_dir / "gate-failure.json",
         ]
 
         for path in paths:
