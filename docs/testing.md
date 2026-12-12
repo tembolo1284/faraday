@@ -241,3 +241,156 @@ For replay runs, inspect `harness.log`, `ferrumdesk.log`, `gate.json`,
 `results.env`, and the three book CSVs in the printed artifacts directory.
 Run the harnesses sequentially because the replay proxy uses fixed local ports.
 These tests run locally without AWS resources.
+
+## AWS execution orchestration regression tests
+
+The AWS execution harness supports three execution modes:
+
+| Mode | Recovery mechanism | Expected final book |
+|---|---|---|
+| live | Continuous UDP feed | Sell 6 at 10004 |
+| late-start-udp | UDP retransmission | Sell 6 at 10004 |
+| late-start-tcp | TCP snapshot fallback | Sell 6 at 10004 |
+
+All modes use the same deterministic Ferrumdesk partial-fill
+workload, pinned application images and independent book exports.
+
+### Offline regression suite
+
+Run from the Faraday repository root:
+
+```bash
+python3 -m py_compile \
+    scripts/aws-execution-test.py \
+    scripts/test-aws-execution.py
+
+python3 scripts/test-aws-execution.py
+```
+
+The regression suite uses the Python standard library and a
+simulated AWS runner. It does not require AWS credentials,
+EC2 instances, Docker containers or network connectivity.
+
+The suite covers:
+
+- Default and explicit live execution.
+- Late-start UDP recovery.
+- Late-start TCP snapshot recovery.
+- Service startup and shutdown ordering.
+- Recovery endpoint configuration.
+- Digest-pinned image validation.
+- Recovery statistics and publication watermarks.
+- Independent book comparison.
+- Evidence file generation.
+- Simulated remote command failures.
+- Run-scoped container cleanup.
+- Cleanup failure reporting.
+
+The offline suite validates orchestration logic and the handling
+of simulated responses. It does not establish that the generated
+remote shell commands, actual application networking or recovery
+protocols work correctly on EC2.
+
+### Recovery invariants
+
+| Statistic | Live | Late-start UDP | Late-start TCP |
+|---|---:|---:|---:|
+| Accepted orders | 2 | 2 | 2 |
+| Executed trades | 1 | 1 | 1 |
+| Resting orders | 1 | 1 | 1 |
+| Published events | 2 | 2 | 2 |
+| Maxwell consumed events | 2 | 2 | 0 |
+| Next upstream sequence | 3 | 3 | 3 |
+| Publication watermark | 2 | 0 | 0 |
+| Maxwell UDP requests | 0 | Positive | Positive |
+| Planck UDP requests | 0 | Positive | 0 |
+| Planck retransmitted events | 0 | Positive | 0 |
+| TCP snapshots | Disabled | Disabled | 1 |
+| TCP replays | Disabled | Disabled | 0 |
+| Snapshot resynchronizations | Not required | Not required | 1 |
+
+The late-start UDP mode reconstructs the book by consuming
+historical events without publishing them as new live events.
+
+The late-start TCP mode reconstructs the book by installing
+an authoritative snapshot. Consequently, the historical
+events do not increment the individually consumed event count.
+
+### AWS integration execution
+
+Run these commands only after the development infrastructure
+has been explicitly approved, provisioned and verified.
+
+The image manifest must contain the digest-pinned ECR images
+for Planck, Maxwell and the Ferrumdesk execution client.
+
+The three application hosts must be running, reachable through
+SSM and configured with the required application security
+group rules.
+
+The deployment identity must have the appropriate permissions
+for the newly provisioned instance IDs.
+
+From the Faraday repository root:
+
+```bash
+manifest=artifacts/aws-execution-images.json
+
+for mode in live late-start-udp late-start-tcp; do
+    run_id="$(date -u +%Y%m%dT%H%M%SZ)-${mode}"
+    run_dir="artifacts/aws-execution/${run_id}"
+
+    ./scripts/aws-execution-test.py \
+        --profile faraday-deploy \
+        --mode "$mode" \
+        "$manifest" \
+        "$run_dir" || break
+done
+```
+
+Run scenarios sequentially because they use fixed application
+container names and service ports.
+
+The execution harness does not provision or destroy Terraform
+resources. Infrastructure lifecycle management is a separate,
+explicit operation.
+
+### AWS evidence files
+
+Each execution uses a new artifact directory.
+
+| File | Purpose |
+|---|---|
+| expected.csv | Ferrumdesk expected resting orders |
+| planck.csv | Planck authoritative resting orders |
+| maxwell.csv | Maxwell reconstructed resting orders |
+| planck.log | Final Planck log tail |
+| maxwell.log | Final Maxwell log tail |
+| recovery.json | Verified recovery counters for recovery modes |
+| results.env | Successful execution summary |
+| cleanup-errors.json | Cleanup failures, when present |
+| Command-specific JSON | SSM command invocation results |
+
+The successful execution summary is written only after the
+execution checks and container cleanup complete successfully.
+
+Recovery evidence alone does not indicate that the entire
+execution passed. Inspect results.env and the process exit
+status as well.
+
+The log files contain bounded log tails rather than complete
+container logs. Missing required statistics cause validation
+to fail. SSM output truncation must be evaluated during the
+AWS integration runs.
+
+### AWS coverage status
+
+The original live execution scenario has passed on three
+private EC2 hosts.
+
+The late-start UDP and TCP snapshot orchestration modes require
+cross-instance AWS integration validation.
+
+The gated TCP replay scenario is validated locally but is not
+yet implemented in the AWS execution harness.
+

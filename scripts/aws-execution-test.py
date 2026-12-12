@@ -176,6 +176,41 @@ def require_summary(log, key, expected=None, positive=False):
     return value
 
 
+def verify_live_execution(logs):
+    planck = logs["planck"]
+    maxwell = logs["maxwell"]
+
+    for key, expected in {
+        "accepted": 2,
+        "trades": 1,
+        "resting": 1,
+        "disconnect_cancels": 0,
+    }.items():
+        require_stat(planck, "stats engine ", key, expected)
+
+    for key, expected in {
+        "messages": 2,
+        "retransmit_requests": 0,
+        "retransmitted": 0,
+    }.items():
+        require_stat(planck, "stats feed ", key, expected)
+
+    for key, expected in {
+        "Events consumed": 2,
+        "Next upstream sequence": 3,
+        "Resting orders": 1,
+        "Synchronized": "true",
+        "Books consistent": "true",
+        "Publication watermark": 2,
+        "Duplicate events": 0,
+        "Blocked events": 0,
+        "Rejected datagrams": 0,
+        "Foreign datagrams": 0,
+        "Retransmission requests": 0,
+    }.items():
+        require_summary(maxwell, key, expected)
+
+
 def verify_recovery(runner, logs, mode):
     if mode not in ("late-start-udp", "late-start-tcp"):
         raise ValueError(f"Unsupported recovery mode: {mode}")
@@ -281,6 +316,7 @@ def run_test(runner, manifest, mode="live"):
     run_id = uuid.uuid4().hex
     ready_dir = f"/var/tmp/faraday-execution-{run_id}"
     started = []
+    cleanup_errors = []
 
     for app, instance in ids.items():
         runner.remote(instance, f"pull-{app}", f"""
@@ -410,15 +446,16 @@ docker cp {name}:/var/lib/{app}/book.csv - | tar -xO
             if list(csv.DictReader(io.StringIO(book))) != rows:
                 raise RuntimeError(f"{app} book differs from expected.csv")
 
-            if recovery:
-                logs[app] = runner.remote(
-                    ids[app], f"logs-{app}",
-                    f"docker logs --tail 60 {name} 2>&1",
-                )
-                (runner.artifacts / f"{app}.log").write_text(logs[app])
+            logs[app] = runner.remote(
+                ids[app], f"logs-{app}",
+                f"docker logs --tail 60 {name} 2>&1",
+            )
+            (runner.artifacts / f"{app}.log").write_text(logs[app])
 
         if recovery:
             verify_recovery(runner, logs, mode)
+        else:
+            verify_live_execution(logs)
 
         runner.remote(ids[client], "client-result", f"""
 exit_code="$(timeout 20s docker wait {CONTAINERS[client]})"
@@ -440,7 +477,19 @@ fi
        f"if test -d {ready_dir}; then rmdir -- {ready_dir}; fi\n"
        if app == "execution-test-client" else ""))
             except Exception as error:
-                print(f"Cleanup failed for {app}: {error}", file=os.sys.stderr)
+                message = f"Cleanup failed for {app}: {error}"
+                cleanup_errors.append(message)
+                print(message, file=os.sys.stderr)
+
+        if cleanup_errors:
+            (runner.artifacts / "cleanup-errors.json").write_text(
+                json.dumps(cleanup_errors, indent=2) + "\n"
+            )
+
+    if cleanup_errors:
+        raise RuntimeError(
+            "Execution completed but container cleanup failed"
+        )
 
     (runner.artifacts / "results.env").write_text(
         f"mode={mode}\n"
