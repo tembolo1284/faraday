@@ -146,7 +146,7 @@ class RecoveryPreparationTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            len(result["sources"]), 4
+            len(result["sources"]), len(MODULE["RECOVERY_FILES"])
         )
 
         self.assertEqual(

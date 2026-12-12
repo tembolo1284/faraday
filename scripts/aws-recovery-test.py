@@ -34,6 +34,9 @@ RECOVERY_FILES = (
     "recovery-gate.py",
     "recovery-controller.py",
     "verify-recovery-gate.py",
+    "aws-recovery-client.py",
+    "book-workload.py",
+    "aws-recovery-artifacts.py",
 )
 
 REMOTE_ROOT = "/var/tmp/faraday-recovery"
@@ -401,6 +404,9 @@ def verify_sources_command(run_id, sources):
         "recovery-gate.py",
         "recovery-controller.py",
         "verify-recovery-gate.py",
+        "aws-recovery-client.py",
+        "book-workload.py",
+        "aws-recovery-artifacts.py",
     ):
         lines.append(
             f"python3 {name} --help >/dev/null"
@@ -428,6 +434,300 @@ def cleanup_command(run_id):
         f"    rm -rf -- {directory}",
         "fi",
     ])
+
+
+
+def service_names(run_id):
+    validate_run_id(run_id)
+
+    return {
+        role: f"faraday-recovery-{role}-{run_id}"
+        for role in ("planck", "maxwell")
+    }
+
+
+def planck_arguments(topology):
+    endpoints = topology["endpoints"]
+
+    return [
+        "--listen", "0.0.0.0:9000",
+        "--feed", endpoints["planck_feed"],
+        "--retransmit", "127.0.0.1:30000",
+        "--recovery", "0.0.0.0:30002",
+        "--shards", "1",
+        "--symbols", "8",
+        "--band-low", "0",
+        "--band-ticks", "65536",
+        "--orders", "1048576",
+        "--stats", "1",
+        "--huge", "off",
+        "--idle", "sleep",
+        "--book-export", "/var/lib/planck/book.csv",
+    ]
+
+
+def maxwell_arguments(topology):
+    endpoints = topology["endpoints"]
+
+    return [
+        "run",
+        "--feed", "planck",
+        "--listen", "0.0.0.0:9100",
+        "--retransmit", "127.0.0.1:30000",
+        "--tcp-recovery",
+        endpoints["maxwell_recovery"],
+        "--stream-id", "0",
+        "--symbols", "8",
+        "--band-low", "0",
+        "--band-ticks", "65536",
+        "--max-orders", "65536",
+        "--request-batch", "128",
+        "--status-interval-ms", "1000",
+        "--book-export", "/var/lib/maxwell/book.csv",
+    ]
+
+
+def service_commands(run_id, images, topology):
+    names = service_names(run_id)
+
+    return {
+        "planck": execution.docker_run(
+            names["planck"],
+            images["planck"],
+            planck_arguments(topology),
+            label=run_id,
+        ),
+        "maxwell": execution.docker_run(
+            names["maxwell"],
+            images["maxwell"],
+            maxwell_arguments(topology),
+            label=run_id,
+        ),
+    }
+
+
+def client_directory(run_id):
+    return (
+        remote_directory(run_id)
+        + "/artifacts/client"
+    )
+
+
+def client_arguments(run_id, images, topology):
+    directory = remote_directory(run_id)
+    endpoints = topology["endpoints"]
+
+    return [
+        "python3",
+        directory + "/scripts/aws-recovery-client.py",
+        "--run-id", run_id,
+        "--image", images[CLIENT_ROLE],
+        "--artifacts", client_directory(run_id),
+        "--planck-order", endpoints["planck_order"],
+        "--planck-recovery",
+        endpoints["planck_recovery"],
+        "--maxwell-feed", endpoints["maxwell_feed"],
+        "--gate-udp", endpoints["gate_udp"],
+        "--gate-tcp", endpoints["gate_tcp"],
+        "--startup-timeout", "180",
+        "--shutdown-timeout", "180",
+    ]
+
+
+def pull_image_command(image):
+    return "\n".join([
+        "timeout 90s cloud-init status --wait",
+        "systemctl is-active --quiet docker",
+        'export DOCKER_CONFIG="$(mktemp -d)"',
+        """trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT""",
+        (
+            f"aws ecr get-login-password "
+            f"--region {execution.REGION} | "
+            "docker login --username AWS "
+            f"--password-stdin {execution.REGISTRY}"
+        ),
+        f"docker pull {shlex.quote(image)}",
+    ])
+
+
+def supervisor_unit(run_id):
+    return (
+        "faraday-recovery-"
+        + validate_run_id(run_id)
+    )
+
+
+def supervisor_start_command(
+    run_id, images, topology
+):
+    directory = remote_directory(run_id)
+
+    unit = supervisor_unit(run_id)
+
+    arguments = client_arguments(
+        run_id, images, topology
+    )
+
+    log_path = shlex.quote(
+        directory + "/supervisor.log"
+    )
+
+    command = shlex.join(arguments)
+
+    return "\n".join([
+        "command -v systemd-run >/dev/null",
+        (
+            "systemd-run "
+            f"--unit={unit} "
+            "--property=Type=exec "
+            "--property=RuntimeMaxSec=900 "
+            "--property=TimeoutStopSec=30 "
+            "--property=KillMode=control-group "
+            "--property=UMask=0022 "
+            "/bin/bash -c "
+            + shlex.quote(
+                f"exec {command} "
+                f"> {log_path} 2>&1"
+            )
+        ),
+    ])
+
+
+def wait_client_marker_command(
+    run_id, marker, timeout=90
+):
+    allowed = {
+        "gate-ready",
+        "ready",
+        "recovery-complete",
+        "passed",
+    }
+
+    if marker not in allowed:
+        raise RecoveryError(
+            f"Invalid client marker: {marker}"
+        )
+
+    if type(timeout) is not int or not (
+        1 <= timeout <= 600
+    ):
+        raise RecoveryError(
+            "Invalid marker timeout"
+        )
+
+    path = shlex.quote(
+        client_directory(run_id)
+        + "/" + marker
+    )
+
+    unit = supervisor_unit(run_id)
+
+    return "\n".join([
+        f"deadline=$((SECONDS + {timeout}))",
+        f"until test -f {path}; do",
+        (
+            f"    systemctl is-active "
+            f"--quiet {unit} || exit 1"
+        ),
+        "    test \"$SECONDS\" -lt \"$deadline\"",
+        "    sleep 1",
+        "done",
+        f"printf '%s\\n' {shlex.quote(marker)}",
+    ])
+
+
+def authorize_client_command(run_id):
+    directory = shlex.quote(
+        client_directory(run_id)
+    )
+
+    return "\n".join([
+        f"test -f {directory}/gate-ready",
+        f"test ! -e {directory}/start-client",
+        "set -C",
+        f": > {directory}/start-client",
+    ])
+
+
+def stop_service_command(run_id, role):
+    name = service_names(run_id)[role]
+
+    return "\n".join([
+        (
+            'owner="$(docker inspect -f '
+            '\'{{index .Config.Labels '
+            '"faraday.execution-run"}}\' '
+            f'{name})"'
+        ),
+        f'test "$owner" = {run_id}',
+        f"docker stop -t 15 {name} >/dev/null",
+        (
+            'test "$(docker inspect -f '
+            "'{{.State.ExitCode}}' "
+            f'{name})" = 0'
+        ),
+    ])
+
+
+def remove_service_command(run_id, role):
+    name = service_names(run_id)[role]
+
+    return "\n".join([
+        (
+            'if owner="$(docker inspect -f '
+            '\'{{index .Config.Labels '
+            '"faraday.execution-run"}}\' '
+            f'{name} 2>/dev/null)"; then'
+        ),
+        f'    test "$owner" = {run_id}',
+        f"    docker rm -f {name} >/dev/null",
+        "else",
+        "    docker info >/dev/null",
+        "fi",
+    ])
+
+
+def distributed_command_plan(
+    run_id, images, topology
+):
+    return {
+        "service_names": service_names(run_id),
+        "service_commands": service_commands(
+            run_id, images, topology
+        ),
+        "client_command": client_arguments(
+            run_id, images, topology
+        ),
+        "supervisor_start": supervisor_start_command(
+            run_id, images, topology
+        ),
+        "authorize_client": authorize_client_command(
+            run_id
+        ),
+        "wait_commands": {
+            marker: wait_client_marker_command(
+                run_id, marker
+            )
+            for marker in (
+                "gate-ready",
+                "ready",
+                "recovery-complete",
+                "passed",
+            )
+        },
+        "stop_commands": {
+            role: stop_service_command(
+                run_id, role
+            )
+            for role in ("planck", "maxwell")
+        },
+        "cleanup_commands": {
+            role: remove_service_command(
+                run_id, role
+            )
+            for role in ("planck", "maxwell")
+        },
+    }
 
 
 class RecoveryPreparation:
@@ -485,6 +785,15 @@ class RecoveryPreparation:
             topology = build_topology(hosts)
 
             result["topology"] = topology
+
+            write_json(
+                self.artifacts / "distributed-commands.json",
+                distributed_command_plan(
+                    self.run_id,
+                    self.images,
+                    topology,
+                ),
+            )
 
             write_json(
                 self.artifacts / "topology.json",

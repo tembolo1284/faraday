@@ -469,3 +469,204 @@ Before AWS deployment:
 After the distributed recovery tests pass,
 Faraday can proceed to Ferrumlog integration,
 followed by Ferrumquant and RiskRT.
+
+## 16. Distributed command generation
+
+The recovery preparation runner now generates
+distributed service commands.
+
+The generated commands are retained in:
+
+    distributed-commands.json
+
+The command plan includes:
+
+- Run-specific Planck container name.
+- Run-specific Maxwell container name.
+- Planck startup arguments.
+- Maxwell startup arguments.
+- Execution-client supervisor arguments.
+- Transient systemd service startup.
+- Client readiness polling.
+- Historical workload authorization.
+- Ownership-checked service shutdown.
+- Ownership-checked container cleanup.
+
+Command generation is separate from workload
+execution.
+
+The preparation runner does not yet execute
+the complete distributed workload.
+
+## 17. Supervisor lifecycle
+
+The execution-client supervisor is intended
+to run as a transient systemd service.
+
+The service name includes the recovery run ID.
+
+The service configuration includes:
+
+- Type=exec.
+- RuntimeMaxSec=900.
+- TimeoutStopSec=30.
+- KillMode=control-group.
+- UMask=0022.
+
+The supervisor maintains local coordination
+between the recovery gate, Ferrumdesk and
+recovery controller.
+
+SSM is used for coarse-grained lifecycle
+operations rather than individual recovery
+events.
+
+The supervisor must be stopped before its
+run directory is removed.
+
+A failed supervisor must not be treated as
+a successful recovery run.
+
+Systemd process termination does not replace
+ownership-checked Docker container cleanup.
+
+## 18. Source staging
+
+The execution-client host receives seven
+Python source files:
+
+- recovery-protocol.py
+- recovery-gate.py
+- recovery-controller.py
+- verify-recovery-gate.py
+- aws-recovery-client.py
+- book-workload.py
+- aws-recovery-artifacts.py
+
+Every source file is compiled locally before
+staging.
+
+The remote staging process verifies the
+SHA-256 checksum of every source file.
+
+Remote compilation and command-line help
+checks are performed before execution.
+
+The remote directory is scoped to a unique
+recovery run identifier.
+
+## 19. Bounded evidence retrieval
+
+SSM command output has finite size limits.
+
+Large evidence files must not be retrieved
+using an unbounded cat command.
+
+The artifact retrieval module transfers
+files using bounded base64-encoded chunks.
+
+Current limits:
+
+- Raw chunk size: 8192 bytes.
+- Maximum individual file: 16777216 bytes.
+- SHA-256 digest verification.
+- Exact decoded chunk-length verification.
+- Remote metadata verification before and
+  after transfer.
+
+Files are initially written using a partial
+filename.
+
+A file is published under its final name
+only after its size and SHA-256 digest
+have been verified.
+
+Partial files may be retained after failed
+retrieval for diagnostic purposes.
+
+Artifacts must be collected after the
+corresponding writers have completed.
+
+Large logs should be filtered or bounded
+before transfer when appropriate.
+
+## 20. Recovery security group additions
+
+Four new application flows support the
+distributed recovery proxy.
+
+| Source | Destination | Protocol | Port |
+| --- | --- | --- | --- |
+| Planck | Execution client | UDP | 39100 |
+| Execution client | Maxwell | UDP | 9100 |
+| Maxwell | Execution client | TCP | 39102 |
+| Execution client | Planck | TCP | 30002 |
+
+Each flow creates one ingress rule and one
+egress rule.
+
+The existing direct application flows
+remain unchanged.
+
+No public CIDR-based application ingress
+is introduced.
+
+The security group configuration can be
+formatted and validated offline.
+
+The infrastructure must not be applied
+until the complete deployment review.
+
+## 21. Supervisor regression tests
+
+Run:
+
+    python3 scripts/test-aws-recovery-client.py -q
+
+The suite covers:
+
+- Endpoint validation.
+- Digest-pinned image validation.
+- Initial and final order-book validation.
+- Docker command construction.
+- Gate and controller command construction.
+- Readiness marker behavior.
+- Timeout and interruption handling.
+- Premature process termination.
+- Gate failure propagation.
+- Ownership-scoped container cleanup.
+- Success and failure evidence.
+- Real local subprocess termination.
+
+These tests do not require AWS resources.
+
+They do not replace a real Docker-based
+supervisor integration test.
+
+## 22. Remaining deployment gates
+
+Before enabling distributed execution:
+
+1. Validate the historical workload command
+   against the published Planck image.
+2. Integrate the workload lifecycle into
+   the outer AWS runner.
+3. Add permanent distributed command and
+   artifact retrieval regression tests.
+4. Validate shared-directory permissions
+   with the actual Ferrumdesk container.
+5. Verify source staging payload sizes.
+6. Implement bounded convergence polling.
+7. Verify complete shutdown statistics.
+8. Collect all evidence before cleanup.
+9. Implement failure-safe supervisor and
+   container cleanup.
+10. Review Terraform resource changes and
+    estimated deployment costs.
+
+The four local standalone gated replay
+integration runs remain the validated
+behavioral reference.
+
+AWS gated replay remains pending until
+the distributed test has actually passed.
