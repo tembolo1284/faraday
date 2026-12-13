@@ -559,5 +559,80 @@ class ProcessTests(unittest.TestCase):
             )
 
 
+class ImageAuthorizationTests(unittest.TestCase):
+    LOCAL_IMAGE = "sha256:" + "c" * 64
+
+    def validate(self, value, authorization=None):
+        environment = {}
+
+        if authorization is not None:
+            environment["FARADAY_LOCAL_RECOVERY"] = authorization
+
+        with patch.dict("os.environ", environment, clear=True):
+            return MODULE["validate_image"](value)
+
+    def test_production_accepts_ecr_digest(self):
+        self.assertEqual(
+            self.validate(IMAGE),
+            IMAGE,
+        )
+
+    def test_production_rejects_local_image_id(self):
+        with self.assertRaises(ClientError):
+            self.validate(self.LOCAL_IMAGE)
+
+    def test_local_mode_accepts_immutable_image_id(self):
+        self.assertEqual(
+            self.validate(self.LOCAL_IMAGE, "1"),
+            self.LOCAL_IMAGE,
+        )
+
+    def test_local_mode_accepts_ecr_digest(self):
+        self.assertEqual(
+            self.validate(IMAGE, "1"),
+            IMAGE,
+        )
+
+    def test_local_mode_requires_exact_opt_in(self):
+        for authorization in ("0", "", "true", "yes", "2"):
+            with self.subTest(authorization=authorization):
+                with self.assertRaises(ClientError):
+                    self.validate(
+                        self.LOCAL_IMAGE,
+                        authorization,
+                    )
+
+    def test_local_mode_rejects_mutable_tags(self):
+        for image in (
+            "faraday-execution-test-client:dev",
+            "ubuntu:latest",
+            "execution-test-client",
+        ):
+            with self.subTest(image=image):
+                with self.assertRaises(ClientError):
+                    self.validate(image, "1")
+
+    def test_local_mode_rejects_malformed_ids(self):
+        for image in (
+            "sha256:",
+            "sha256:" + "a" * 63,
+            "sha256:" + "a" * 65,
+            "sha256:" + "g" * 64,
+            "sha256:" + "A" * 64,
+        ):
+            with self.subTest(image=image):
+                with self.assertRaises(ClientError):
+                    self.validate(image, "1")
+
+    def test_production_rejects_wrong_repository(self):
+        image = IMAGE.replace(
+            "faraday/execution-test-client",
+            "faraday/other-client",
+        )
+
+        with self.assertRaises(ClientError):
+            self.validate(image)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
