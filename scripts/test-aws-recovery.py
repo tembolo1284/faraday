@@ -715,5 +715,285 @@ class ShellStagingTests(unittest.TestCase):
         self.assertTrue(directory.is_dir())
 
 
+
+class DistributedRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+
+        self.root = Path(self.temp.name)
+        self.runner = FakeRunner(self.root)
+
+        self.preparation = Preparation(
+            self.runner,
+            copy.deepcopy(MANIFEST),
+            run_id=RUN_ID,
+        )
+
+        self.recovery = MODULE["DistributedRecovery"](
+            self.preparation
+        )
+
+        self.topology = MODULE["build_topology"](
+            HOSTS
+        )
+
+        self.images = self.preparation.images
+
+    def test_historical_command(self):
+        command = MODULE["historical_command"](
+            RUN_ID,
+            self.images,
+            self.topology,
+        )
+
+        self.assertIn("--orders 100000", command)
+        self.assertIn("--warmup 0", command)
+        self.assertIn("--window 32", command)
+        self.assertIn("--client-id 1999", command)
+        self.assertIn("--pull=never", command)
+
+        self.assertIn(
+            "/usr/local/bin/planck-loadgen",
+            command,
+        )
+
+        self.assertIn(
+            self.topology["endpoints"]["planck_order"],
+            command,
+        )
+
+        subprocess.run(
+            ["bash", "-n"],
+            input=command,
+            text=True,
+            check=True,
+        )
+
+    def test_planck_configuration(self):
+        arguments = MODULE["planck_arguments"](
+            self.topology
+        )
+
+        self.assertIn("0.0.0.0:30002", arguments)
+        self.assertIn("127.0.0.1:30000", arguments)
+
+        self.assertIn(
+            self.topology["endpoints"]["planck_feed"],
+            arguments,
+        )
+
+    def test_maxwell_configuration(self):
+        arguments = MODULE["maxwell_arguments"](
+            self.topology
+        )
+
+        self.assertIn("--tcp-recovery", arguments)
+
+        self.assertIn(
+            self.topology["endpoints"]["maxwell_recovery"],
+            arguments,
+        )
+
+    def test_all_generated_shell_commands(self):
+        plan = MODULE["distributed_command_plan"](
+            RUN_ID,
+            self.images,
+            self.topology,
+        )
+
+        commands = [
+            *plan["service_commands"].values(),
+            plan["supervisor_start"],
+            plan["authorize_client"],
+            *plan["wait_commands"].values(),
+            *plan["stop_commands"].values(),
+            *plan["cleanup_commands"].values(),
+        ]
+
+        for command in commands:
+            with self.subTest(command=command):
+                subprocess.run(
+                    ["bash", "-n"],
+                    input=command,
+                    text=True,
+                    check=True,
+                )
+
+    def books(self, quantity=4):
+        paths = {}
+
+        for role in ("expected", "planck", "maxwell"):
+            path = self.root / f"{role}.csv"
+
+            path.write_text(
+                "instrument_id,order_id,side,"
+                "price_ticks,remaining_quantity\n"
+                f"1,42,SELL,10004,{quantity}\n"
+            )
+
+            paths[role] = path
+
+        return paths
+
+    def test_identical_books(self):
+        row = MODULE["verify_books"](
+            self.books()
+        )
+
+        self.assertEqual(
+            row["remaining_quantity"], "4"
+        )
+
+    def test_identical_but_incorrect_books(self):
+        with self.assertRaises(RecoveryError):
+            MODULE["verify_books"](
+                self.books(quantity=6)
+            )
+
+    def test_book_discrepancy(self):
+        paths = self.books()
+
+        paths["maxwell"].write_text(
+            "instrument_id,order_id,side,"
+            "price_ticks,remaining_quantity\n"
+            "1,43,SELL,10004,4\n"
+        )
+
+        with self.assertRaises(RecoveryError):
+            MODULE["verify_books"](paths)
+
+    def test_invalid_marker(self):
+        with self.assertRaises(RecoveryError):
+            MODULE["wait_client_marker_command"](
+                RUN_ID, "../other"
+            )
+
+    def test_invalid_marker_timeout(self):
+        with self.assertRaises(RecoveryError):
+            MODULE["wait_client_marker_command"](
+                RUN_ID, "ready", 0
+            )
+
+    def test_successful_run(self):
+        with (
+            patch.object(
+                self.recovery,
+                "execute",
+                return_value={"checkpoint": 176162},
+            ),
+            patch.object(
+                self.recovery,
+                "cleanup",
+                return_value=[],
+            ) as cleanup,
+        ):
+            result = self.recovery.run()
+
+        cleanup.assert_called_once_with(True)
+
+        self.assertEqual(
+            result["result"], "passed"
+        )
+
+        self.assertTrue(
+            (self.root / "results.env").is_file()
+        )
+
+    def test_failed_run(self):
+        with (
+            patch.object(
+                self.recovery,
+                "execute",
+                side_effect=RecoveryError(
+                    "Injected failure"
+                ),
+            ),
+            patch.object(
+                self.recovery,
+                "cleanup",
+                return_value=[],
+            ) as cleanup,
+        ):
+            with self.assertRaises(RecoveryError):
+                self.recovery.run()
+
+        cleanup.assert_called_once_with(False)
+
+        result = json.loads(
+            (
+                self.root / "distributed-result.json"
+            ).read_text()
+        )
+
+        self.assertEqual(
+            result["result"], "failed"
+        )
+
+        self.assertFalse(
+            (self.root / "results.env").exists()
+        )
+
+    def test_cleanup_failure_prevents_pass(self):
+        with (
+            patch.object(
+                self.recovery,
+                "execute",
+                return_value={"checkpoint": 176162},
+            ),
+            patch.object(
+                self.recovery,
+                "cleanup",
+                return_value=["Injected cleanup failure"],
+            ),
+        ):
+            with self.assertRaises(RecoveryError):
+                self.recovery.run()
+
+        self.assertFalse(
+            (self.root / "results.env").exists()
+        )
+
+    def test_no_cleanup_before_preparation(self):
+        self.assertEqual(
+            self.recovery.cleanup(False),
+            [],
+        )
+
+        self.assertEqual(
+            self.runner.calls, []
+        )
+
+    def test_failed_run_preserves_remote_directory(self):
+        self.recovery.prepared = True
+
+        self.recovery.ids = {
+            role: host["InstanceId"]
+            for role, host in HOSTS.items()
+        }
+
+        self.recovery.started = {
+            "planck", "maxwell"
+        }
+
+        errors = self.recovery.cleanup(False)
+
+        self.assertEqual(errors, [])
+
+        labels = self.runner.labels()
+
+        self.assertTrue(
+            any("cleanup-planck" in x for x in labels)
+        )
+
+        self.assertTrue(
+            any("cleanup-maxwell" in x for x in labels)
+        )
+
+        self.assertFalse(
+            any("cleanup-directory" in x for x in labels)
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -143,7 +143,7 @@ def docker_command(
     planck_order,
 ):
     return [
-        "docker", "run",
+        "docker", "run", "--pull=never",
         "--name", name,
         "--network", "host",
         "--cap-drop", "ALL",
@@ -543,6 +543,9 @@ class RecoveryClient:
                         tick,
                     )
 
+                    health()
+                    client.send(4)
+
                     initial = read_book(
                         initial_path,
                         6,
@@ -642,6 +645,7 @@ class RecoveryClient:
                         while True:
                             self.check_stop()
                             self.check_gate()
+                            self.check_process("ferrumdesk")
 
                             if (
                                 time.monotonic()

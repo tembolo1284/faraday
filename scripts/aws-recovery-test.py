@@ -730,6 +730,739 @@ def distributed_command_plan(
     }
 
 
+
+HISTORICAL_ORDERS = 100000
+HISTORY_CAPACITY = 65536
+
+
+def load_module(filename, name):
+    spec = importlib.util.spec_from_file_location(
+        name, SCRIPT_DIR / filename
+    )
+
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+
+    return module
+
+
+def historical_command(run_id, images, topology):
+    name = "faraday-history-" + validate_run_id(run_id)
+
+    command = [
+        "docker", "run",
+        "--rm",
+        "--pull=never",
+        "--network", "host",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges:true",
+        "--label", f"faraday.execution-run={run_id}",
+        "--name", name,
+        "--entrypoint", "/usr/local/bin/planck-loadgen",
+        images["planck"],
+        "--server", topology["endpoints"]["planck_order"],
+        "--sessions", "1",
+        "--orders", str(HISTORICAL_ORDERS),
+        "--warmup", "0",
+        "--cross", "20",
+        "--depth", "1000",
+        "--window", "32",
+        "--symbols", "8",
+        "--band-low", "0",
+        "--band-ticks", "65536",
+        "--client-id", "1999",
+    ]
+
+    directory = shlex.quote(remote_directory(run_id))
+
+    return (
+        "timeout --kill-after=10s 120s "
+        + shlex.join(command)
+        + f" > {directory}/historical.log 2>&1"
+    )
+
+
+def recent_logs_command(name):
+    return (
+        f"docker logs --tail 40 "
+        f"{shlex.quote(name)} 2>&1"
+    )
+
+
+def verify_final_statistics(logs, checkpoint):
+    final = checkpoint + 1
+
+    planck = logs["planck"]
+    maxwell = logs["maxwell"]
+
+    groups = {
+        "stats engine ": {
+            "accepted": HISTORICAL_ORDERS + 3,
+            "resting": 1,
+            "disconnect_cancels": 0,
+            "stalls": 0,
+        },
+        "stats gateway ": {
+            "protocol_errors": 0,
+            "unsent": 0,
+        },
+        "stats feed ": {
+            "messages": final,
+            "retransmit_requests": 0,
+            "retransmitted": 0,
+            "refused": 0,
+        },
+        "stats recovery ": {
+            "messages": final,
+            "made": 1,
+            "replays": 1,
+            "replayed": 1,
+            "refused": 0,
+            "rejected": 0,
+            "protocol_errors": 0,
+            "timeouts": 0,
+            "overruns": 0,
+            "streams_lost": 0,
+            "tee_dropped": 0,
+        },
+    }
+
+    for prefix, counters in groups.items():
+        for key, expected in counters.items():
+            execution.require_stat(
+                planck, prefix, key, expected
+            )
+
+    summaries = {
+        "Next upstream sequence": final + 1,
+        "Synchronized": "true",
+        "Books consistent": "true",
+        "Resting orders": 1,
+        "Resynchronizations": 1,
+        "Publication watermark": 0,
+        "Blocked events": 0,
+        "Rejected datagrams": 0,
+        "Foreign datagrams": 0,
+        "Retransmission requests": 0,
+    }
+
+    for key, expected in summaries.items():
+        execution.require_summary(
+            maxwell, key, expected
+        )
+
+    return {
+        "checkpoint": checkpoint,
+        "final_events": final,
+        "tcp_replays": 1,
+        "tcp_replayed_events": 1,
+        "resting_orders": 1,
+    }
+
+
+def verify_books(paths):
+    import csv
+
+    books = {}
+
+    for role, path in paths.items():
+        with Path(path).open(newline="") as stream:
+            reader = csv.DictReader(stream)
+
+            if reader.fieldnames != [
+                "instrument_id",
+                "order_id",
+                "side",
+                "price_ticks",
+                "remaining_quantity",
+            ]:
+                raise RecoveryError(
+                    f"Invalid book header: {role}"
+                )
+
+            books[role] = list(reader)
+
+    expected = books["expected"]
+
+    if len(expected) != 1:
+        raise RecoveryError(
+            "Expected exactly one resting order"
+        )
+
+    row = expected[0]
+
+    required = {
+        "instrument_id": "1",
+        "side": "SELL",
+        "price_ticks": "10004",
+        "remaining_quantity": "4",
+    }
+
+    if any(
+        row.get(key) != value
+        for key, value in required.items()
+    ):
+        raise RecoveryError(
+            f"Invalid expected book: {row}"
+        )
+
+    if not re.fullmatch(
+        r"[1-9][0-9]*", row.get("order_id", "")
+    ):
+        raise RecoveryError("Invalid order ID")
+
+    for role, rows in books.items():
+        if rows != expected:
+            raise RecoveryError(
+                f"Book discrepancy: {role}"
+            )
+
+    return row
+
+
+class DistributedRecovery:
+    def __init__(self, preparation):
+        self.preparation = preparation
+        self.runner = preparation.runner
+        self.artifacts = preparation.artifacts
+        self.run_id = preparation.run_id
+        self.images = preparation.images
+
+        self.topology = None
+        self.ids = {}
+        self.names = service_names(self.run_id)
+        self.started = set()
+        self.supervisor_attempted = False
+        self.prepared = False
+        self.counter = 0
+
+        self.transfer = load_module(
+            "aws-recovery-artifacts.py",
+            "aws_recovery_artifacts",
+        )
+
+    def remote(self, role, label, command, timeout=60):
+        self.counter += 1
+
+        return self.runner.remote(
+            self.ids[role],
+            f"{self.counter:04d}-{label}",
+            command,
+            timeout=timeout,
+        )
+
+    def wait_marker(self, marker, timeout=90):
+        output = self.remote(
+            CLIENT_ROLE,
+            f"wait-{marker}",
+            wait_client_marker_command(
+                self.run_id, marker, timeout
+            ),
+            timeout=timeout + 10,
+        )
+
+        if marker not in output.splitlines():
+            raise RecoveryError(
+                f"Missing client marker: {marker}"
+            )
+
+    def wait_log(self, role, pattern, timeout=60):
+        name = shlex.quote(self.names[role])
+        pattern = shlex.quote(pattern)
+
+        command = "\n".join([
+            "set -o pipefail",
+            f"deadline=$((SECONDS + {timeout}))",
+            "while true; do",
+            (
+                '    test "$(docker inspect -f '
+                "'{{.State.Running}}' "
+                f'{name})" = true'
+            ),
+            (
+                f"    if docker logs --tail 40 {name} "
+                f"2>&1 | grep -E {pattern} >/dev/null; then"
+            ),
+            "        break",
+            "    fi",
+            '    test "$SECONDS" -lt "$deadline"',
+            "    sleep 1",
+            "done",
+        ])
+
+        self.remote(
+            role,
+            f"wait-log-{role}",
+            command,
+            timeout=timeout + 10,
+        )
+
+    def start(self, role):
+        self.started.add(role)
+
+        commands = service_commands(
+            self.run_id,
+            self.images,
+            self.topology,
+        )
+
+        self.remote(
+            role,
+            f"start-{role}",
+            commands[role],
+        )
+
+    def planck_state(self):
+        log = self.remote(
+            "planck",
+            "planck-state",
+            recent_logs_command(self.names["planck"]),
+        )
+
+        stat = execution.require_stat
+
+        return {
+            "accepted": stat(
+                log, "stats engine ", "accepted"
+            ),
+            "resting": stat(
+                log, "stats engine ", "resting"
+            ),
+            "sessions": stat(
+                log, "stats gateway ", "sessions"
+            ),
+            "published": stat(
+                log, "stats feed ", "messages"
+            ),
+            "mirrored": stat(
+                log, "stats recovery ", "messages"
+            ),
+        }
+
+    def wait_planck(
+        self, accepted, resting,
+        sessions=None, published=None,
+        timeout=60,
+    ):
+        import time
+
+        deadline = time.monotonic() + timeout
+        previous = None
+        stable = 0
+
+        while time.monotonic() < deadline:
+            state = self.planck_state()
+
+            if state["accepted"] > accepted:
+                raise RecoveryError(
+                    "Planck accepted unexpected orders"
+                )
+
+            valid = (
+                state["accepted"] == accepted
+                and state["resting"] == resting
+                and state["published"] == state["mirrored"]
+                and (
+                    sessions is None
+                    or state["sessions"] == sessions
+                )
+                and (
+                    published is None
+                    or state["published"] == published
+                )
+            )
+
+            if valid:
+                stable = (
+                    stable + 1
+                    if state == previous else 1
+                )
+
+                previous = state
+
+                if stable >= 3:
+                    return state
+
+            else:
+                stable = 0
+                previous = None
+
+            time.sleep(1)
+
+        raise TimeoutError(
+            "Planck convergence deadline"
+        )
+
+    def client_json(self, relative, label):
+        self.transfer.validate_relative_path(relative)
+
+        remote = (
+            client_directory(self.run_id)
+            + "/" + relative
+        )
+
+        output = self.remote(
+            CLIENT_ROLE,
+            label,
+            f"cat {shlex.quote(remote)}",
+        )
+
+        return json.loads(output)
+
+    def stop_and_collect(self, role):
+        self.remote(
+            role,
+            f"stop-{role}",
+            stop_service_command(
+                self.run_id, role
+            ),
+        )
+
+        name = self.names[role]
+
+        book = self.remote(
+            role,
+            f"book-{role}",
+            (
+                "set -o pipefail\n"
+                f"docker cp {name}:/var/lib/{role}/book.csv - "
+                "| tar -xO"
+            ),
+        )
+
+        (self.artifacts / f"{role}.csv").write_text(book)
+
+        log = self.remote(
+            role,
+            f"logs-{role}",
+            f"docker logs --tail 60 {name} 2>&1",
+        )
+
+        (self.artifacts / f"{role}.log").write_text(log)
+
+        return log
+
+    def execute(self):
+        prepared = self.preparation.prepare()
+        self.prepared = True
+
+        self.topology = prepared["topology"]
+
+        self.ids = {
+            role: host["instance_id"]
+            for role, host in self.topology["hosts"].items()
+        }
+
+        for role, image in self.images.items():
+            self.remote(
+                role,
+                f"pull-{role}",
+                pull_image_command(image),
+                timeout=180,
+            )
+
+        # The historical workload runs on the client
+        # host using the existing Planck image.
+        self.remote(
+            CLIENT_ROLE,
+            "pull-historical-image",
+            pull_image_command(self.images["planck"]),
+            timeout=180,
+        )
+
+        self.supervisor_attempted = True
+
+        self.remote(
+            CLIENT_ROLE,
+            "start-supervisor",
+            supervisor_start_command(
+                self.run_id,
+                self.images,
+                self.topology,
+            ),
+        )
+
+        self.wait_marker("gate-ready")
+
+        self.start("planck")
+
+        self.wait_log("planck", r"^ready$")
+
+        self.remote(
+            CLIENT_ROLE,
+            "historical-workload",
+            historical_command(
+                self.run_id,
+                self.images,
+                self.topology,
+            ),
+            timeout=150,
+        )
+
+        historical = self.wait_planck(
+            HISTORICAL_ORDERS,
+            resting=0,
+            sessions=0,
+        )["published"]
+
+        if historical < max(
+            HISTORICAL_ORDERS + 1,
+            HISTORY_CAPACITY + 1,
+        ):
+            raise RecoveryError(
+                "Historical workload did not exceed UDP history"
+            )
+
+        self.remote(
+            CLIENT_ROLE,
+            "authorize-client",
+            authorize_client_command(self.run_id),
+        )
+
+        self.wait_marker("ready")
+
+        checkpoint = historical + 2
+
+        self.wait_planck(
+            HISTORICAL_ORDERS + 2,
+            resting=1,
+            published=checkpoint,
+        )
+
+        self.start("maxwell")
+
+        self.wait_marker(
+            "recovery-complete",
+            timeout=90,
+        )
+
+        gate = self.client_json(
+            "gate/gate.json",
+            "gate-checkpoint",
+        )
+
+        if gate["checkpoint"] != checkpoint:
+            raise RecoveryError(
+                "Unexpected snapshot checkpoint"
+            )
+
+        final = checkpoint + 1
+
+        self.wait_planck(
+            HISTORICAL_ORDERS + 3,
+            resting=1,
+            published=final,
+        )
+
+        self.wait_log(
+            "maxwell",
+            (
+                "synchronized=true "
+                f"next_expected={final + 1}( |$)"
+            ),
+        )
+
+        logs = {}
+
+        # Maxwell must stop first. Planck shutdown
+        # subsequently allows Ferrumdesk to finish.
+        for role in ("maxwell", "planck"):
+            logs[role] = self.stop_and_collect(role)
+
+        self.wait_marker("passed")
+
+        self.transfer.retrieve_client_artifacts(
+            self.runner,
+            self.ids[CLIENT_ROLE],
+            client_directory(self.run_id),
+            self.artifacts / "client",
+        )
+
+        client = self.artifacts / "client"
+
+        result = json.loads(
+            (client / "client-result.json").read_text()
+        )
+
+        if (
+            result["result"] != "passed"
+            or result["run_id"] != self.run_id
+        ):
+            raise RecoveryError(
+                "Invalid supervisor result"
+            )
+
+        verifier = load_module(
+            "verify-recovery-gate.py",
+            "aws_gate_verifier",
+        )
+
+        verified = verifier.verify(
+            json.loads(
+                (
+                    client / "gate/gate-final.json"
+                ).read_text()
+            ),
+            "replay",
+            1,
+            1,
+            checkpoint,
+        )
+
+        if verified["replay_requests"] != 1:
+            raise RecoveryError(
+                "Unexpected replay request count"
+            )
+
+        write_json(
+            self.artifacts / "gate-verified.json",
+            verified,
+        )
+
+        expected = client / "expected.csv"
+
+        (self.artifacts / "expected.csv").write_bytes(
+            expected.read_bytes()
+        )
+
+        verify_books({
+            "expected": expected,
+            "planck": self.artifacts / "planck.csv",
+            "maxwell": self.artifacts / "maxwell.csv",
+        })
+
+        return verify_final_statistics(
+            logs, checkpoint
+        )
+
+    def cleanup(self, successful):
+        errors = []
+
+        def attempt(role, label, command):
+            try:
+                self.remote(role, label, command)
+
+            except Exception as error:
+                errors.append(
+                    f"{label}: {error}"
+                )
+
+        if self.supervisor_attempted:
+            unit = supervisor_unit(self.run_id)
+
+            attempt(
+                CLIENT_ROLE,
+                "stop-supervisor",
+                (
+                    f"if systemctl is-active --quiet {unit}; "
+                    f"then systemctl stop {unit}; fi"
+                ),
+            )
+
+            for name, label in (
+                (
+                    "faraday-recovery-client-" + self.run_id,
+                    "faraday.run",
+                ),
+                (
+                    "faraday-history-" + self.run_id,
+                    "faraday.execution-run",
+                ),
+            ):
+                command = (
+                    "if owner=\"$(docker inspect -f "
+                    "'{{index .Config.Labels "
+                    f'"{label}"'
+                    "}}' "
+                    f"{name} 2>/dev/null)\"; then\n"
+                    f'    test "$owner" = {self.run_id}\n'
+                    f"    docker rm -f {name} >/dev/null\n"
+                    "else\n"
+                    "    docker info >/dev/null\n"
+                    "fi"
+                )
+
+                attempt(
+                    CLIENT_ROLE,
+                    f"cleanup-{name}",
+                    command,
+                )
+
+        for role in ("maxwell", "planck"):
+            if role in self.started:
+                attempt(
+                    role,
+                    f"cleanup-{role}",
+                    remove_service_command(
+                        self.run_id, role
+                    ),
+                )
+
+        # Retain failed-run evidence on EC2.
+        # Successful evidence has already been copied.
+        if successful and self.prepared and not errors:
+            attempt(
+                CLIENT_ROLE,
+                "cleanup-directory",
+                cleanup_command(self.run_id),
+            )
+
+        return errors
+
+    def run(self):
+        result = {
+            "run_id": self.run_id,
+            "result": "failed",
+        }
+
+        successful = False
+
+        try:
+            result.update(self.execute())
+            successful = True
+
+        except BaseException as error:
+            result["error"] = (
+                f"{type(error).__name__}: {error}"
+            )
+
+            raise
+
+        finally:
+            errors = self.cleanup(successful)
+
+            result["cleanup_errors"] = errors
+
+            if successful and not errors:
+                result["result"] = "passed"
+
+            write_json(
+                self.artifacts / "distributed-result.json",
+                result,
+            )
+
+        if result["result"] != "passed":
+            raise RecoveryError(
+                "Distributed recovery cleanup failed"
+            )
+
+        evidence = {
+            "mode": "replay",
+            **result,
+        }
+
+        (self.artifacts / "results.env").write_text(
+            "".join(
+                f"{key}={value}\n"
+                for key, value in evidence.items()
+                if key != "cleanup_errors"
+            )
+        )
+
+        return result
+
+
 class RecoveryPreparation:
     def __init__(
         self,
@@ -929,7 +1662,7 @@ def main():
 
     parser.add_argument(
         "--action",
-        choices=("plan", "prepare", "cleanup"),
+        choices=("plan", "prepare", "run", "cleanup"),
         default="plan",
         help="Defaults to offline planning",
     )
@@ -989,6 +1722,11 @@ def main():
 
         elif args.action == "prepare":
             result = preparation.prepare()
+
+        elif args.action == "run":
+            result = DistributedRecovery(
+                preparation
+            ).run()
 
         else:
             result = preparation.cleanup()

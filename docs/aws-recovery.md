@@ -145,8 +145,8 @@ Provides:
 - Offline deployment planning.
 - Scoped preparation cleanup.
 
-Full distributed workload orchestration is
-pending.
+Distributed workload orchestration is implemented.
+Remote integration validation remains pending.
 
 ### aws-recovery-client.py
 
@@ -495,8 +495,9 @@ The command plan includes:
 Command generation is separate from workload
 execution.
 
-The preparation runner does not yet execute
-the complete distributed workload.
+The runner supports a separate run action for
+the distributed workload. Remote execution
+requires deployment approval.
 
 ## 17. Supervisor lifecycle
 
@@ -670,3 +671,192 @@ behavioral reference.
 
 AWS gated replay remains pending until
 the distributed test has actually passed.
+
+## 23. Distributed execution runner
+
+The AWS recovery runner supports four actions:
+
+| Action | Purpose |
+| --- | --- |
+| plan | Offline source and image validation |
+| prepare | Remote source staging and verification |
+| run | Complete distributed recovery workflow |
+| cleanup | Remove a staged run directory |
+
+Remote actions require explicit --allow-aws
+authorization.
+
+The run action is implemented but has not yet
+passed AWS integration validation.
+
+Do not execute it before the deployment review.
+
+## 24. Historical workload
+
+The historical workload uses the existing
+digest-pinned Planck image.
+
+The image entrypoint is overridden with:
+
+    /usr/local/bin/planck-loadgen
+
+Workload parameters:
+
+| Parameter | Value |
+| --- | --- |
+| Orders | 100000 |
+| Warmup | 0 |
+| Sessions | 1 |
+| Window | 32 |
+| Client ID | 1999 |
+| Cross | 20 |
+| Depth | 1000 |
+| Symbols | 8 |
+| Band low | 0 |
+| Band ticks | 65536 |
+
+The historical workload runs on the
+execution-client host.
+
+No fourth EC2 instance or additional ECR
+repository is required.
+
+Planck must converge to 100000 accepted
+orders, zero resting orders and zero active
+sessions before Ferrumdesk starts.
+
+Published market-data events must exceed
+the UDP retransmission history capacity.
+
+The recovery mirror must agree with the
+published event count.
+
+## 25. Distributed convergence
+
+Let H denote the observed historical event
+count.
+
+The expected snapshot checkpoint is H + 2.
+
+The gated Ferrumdesk fill publishes one
+additional market-data event.
+
+Expected final invariants:
+
+| Counter | Expected |
+| --- | --- |
+| Accepted orders | 100003 |
+| Snapshot checkpoint | H + 2 |
+| Final published events | H + 3 |
+| Maxwell next expected sequence | H + 4 |
+| Resting orders | 1 |
+| Remaining quantity | 4 |
+| TCP snapshots | 1 |
+| TCP replay requests | 1 |
+| TCP replayed events | 1 |
+
+The absolute historical event count is
+observed rather than hardcoded.
+
+Planck convergence requires three stable
+observations.
+
+Final shutdown statistics are verified
+independently of readiness markers.
+
+## 26. Shutdown and evidence
+
+The runner stops Maxwell before Planck.
+
+This preserves the final reconstructed
+Maxwell book while allowing Planck shutdown
+to close the Ferrumdesk order sessions.
+
+The supervisor must report successful
+Ferrumdesk execution and independent gate
+verification.
+
+The outer runner retrieves client artifacts
+using bounded, checksum-verified transfers.
+
+Expected, Planck and Maxwell order books
+are independently reconciled.
+
+Successful execution is recorded in:
+
+    distributed-result.json
+    results.env
+    gate-verified.json
+
+A successful results.env is not written
+when cleanup fails.
+
+## 27. Failure behavior
+
+The distributed runner attempts to stop
+run-owned services and remove run-owned
+containers after failure.
+
+Failed-run remote directories are retained
+for investigation.
+
+Successful-run remote directories are
+removed after evidence collection and
+successful cleanup.
+
+Cleanup failures are retained in
+distributed-result.json.
+
+Remote evidence must be collected before
+destroying the AWS development environment.
+
+The standalone cleanup action only removes
+a staged directory. It is not a replacement
+for distributed process cleanup.
+
+## 28. Additional regression tests
+
+Run:
+
+    python3 scripts/test-aws-recovery.py -q
+    python3 scripts/test-aws-recovery-client.py -q
+    python3 scripts/test-aws-recovery-artifacts.py -q
+
+The artifact tests execute actual shell
+commands against temporary local files.
+
+They verify:
+
+- Single and multiple chunk retrieval.
+- Exact chunk boundaries.
+- Binary and empty files.
+- SHA-256 integrity.
+- Truncation detection.
+- Corruption detection.
+- Remote metadata changes.
+- Invalid paths and chunk ranges.
+- Existing destination protection.
+- Symlink rejection.
+- Nested evidence collection.
+
+These tests do not contact AWS.
+
+## 29. Deployment review checklist
+
+Before applying Terraform:
+
+- Complete all offline regression tests.
+- Verify historical loadgen image contents.
+- Verify the supervisor with real Docker.
+- Verify source upload payload limits.
+- Review remote command timeout budgets.
+- Review cleanup after partial startup.
+- Review security group changes.
+- Review the Terraform plan and costs.
+- Confirm the deployment profile.
+- Confirm SSM permissions for new instances.
+
+The first AWS deployment should validate
+all four scenarios before teardown.
+
+AWS acceptance remains pending.
