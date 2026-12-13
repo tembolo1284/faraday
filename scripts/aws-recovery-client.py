@@ -67,6 +67,14 @@ def validate_run_id(value):
 
 
 def validate_image(value):
+    # Permit immutable local Docker image IDs only when
+    # explicitly authorized by the local integration harness.
+    if (
+        os.environ.get("FARADAY_LOCAL_RECOVERY") == "1"
+        and re.fullmatch(r"sha256:[0-9a-f]{64}", value)
+    ):
+        return value
+
     pattern = (
         r"[0-9]{12}\.dkr\.ecr\."
         r"[a-z0-9-]+\.amazonaws\.com/"
@@ -645,7 +653,12 @@ class RecoveryClient:
                         while True:
                             self.check_stop()
                             self.check_gate()
-                            self.check_process("ferrumdesk")
+                            returncode = ferrumdesk.poll()
+
+                            if returncode not in (None, 0):
+                                raise ClientError(
+                                    "Ferrumdesk exited unsuccessfully"
+                                )
 
                             if (
                                 time.monotonic()
