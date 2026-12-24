@@ -1,0 +1,29 @@
+# Gate 2 decisions under integration design 0.5
+
+This record applies to the managed BTC-USD experiment. The ten-project plan of
+24 December 2026 remains the baseline. Gate 1 passed all 66 tests, formatting,
+strict Clippy and the five external refusal checks. Gate 3 stays separate.
+
+| Decision | Gate 2 implementation |
+| --- | --- |
+| D1 and D2 | Reproduce both external DAY v2 exports and pin a dedicated single-symbol catalog. |
+| D3 | Faraday freezes five commits and builds their trees as siblings. The coordinator stays in riskrt through Gate 3. |
+| D4 | Use the managed history, client and venue order for economic evidence. Include match ID for fills and outcome for terminals. Existing scopes keep their old IDs. |
+| D5 | The runner checks Planck's startup identity and stopped journal audit. Both Pauli logins must agree with the observed epoch. No cross-epoch recovery is authorized. |
+| D6 | The runner requires Rust and Cargo 1.97.0. Source repositories may be linked into the sibling directory. |
+
+## Dependency table amendment
+
+| Crate | Additional development dependency |
+| --- | --- |
+| riskrt-planck | dirac-planck-intake, for the request fingerprint bound to Pauli's durable registration |
+
+Dirac owns proposal reproduction. Pauli owns allocation, claims and transport.
+riskrt owns the hold and portfolio postings. Planck owns matching and history.
+The observed login epoch remains part of the admission binding. No wire,
+ledger or journal format changes. The managed scope prefix is `managed-v1-`.
+
+Use `scripts/paper_spot_recovery.sh pin ROOT PINS` once for a reviewed set of
+commits and `scripts/paper_spot_recovery.sh run ROOT PINS` for a fresh paper
+experiment. A failure leaves evidence in place. Never retry a send or infer
+a cancellation from a disconnect. No live trading or venue restart is enabled.
