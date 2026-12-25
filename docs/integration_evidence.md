@@ -44,3 +44,21 @@ The report SHA-256 was
 This proves client recovery in one venue generation. Venue restart, verified
 continuation and cross-epoch reconciliation remain Gate 3 work. The venue
 was local. No live venue credentials or live orders were involved.
+
+## Gate 3 passed for local managed BTC-USD paper recovery
+
+The saved Faraday report SHA-256 is
+`1a12049f3cb585c783bd7f57908670e06ff51615fd3145e7ca28fc1d8cb6b8d5`.
+The six continuation proofs cover closed, open SIGTERM and open SIGKILL
+for the two cash levels. Each final audit records one trade and no resting
+orders. The funded runs rejected all seven invalid continuations. Sequence
+7 was never sent. This records the saved run, independently of later pins.
+
+## Gate 4 open
+
+Keep wire v4 for the local rehearsal. Epoch changes alone grant no
+continuation. Distributed identity policy must be settled before rollout.
+Run `bash scripts/check_gate4a.sh` for the synthetic Planck restore check.
+Use `--docker` to compare the maintenance image with native evidence.
+Local runs under artifacts/gate4 do not certify AWS, feed recovery,
+Ferrumlog, remote fencing or S3 recovery.
