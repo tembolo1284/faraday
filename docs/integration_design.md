@@ -1,4 +1,17 @@
-# Gate 2 decisions under integration design 0.5
+# Managed BTC-USD paper integration
+
+**Gate 4 is open.** See [the evidence record](integration_evidence.md) for
+Gates 1 through 3 and the latest local runs. [Gate 4B](gate4b.md) requires a
+fresh receiver and feed endpoint per generation. Keep wire v4 for this
+coordinated drill. An epoch change alone cannot establish continuity.
+
+Faraday owns the pins, runs, failure injection and evidence. Dirac owns
+proposal reproduction, riskrt owns approvals and holds, Pauli owns claims
+and transport, and Planck owns venue history and matching. Maxwell owns
+feed validity and book recovery. This run uses synthetic paper orders.
+It makes no claim about two-leg execution or verified Pauli claims.
+
+## Gate 2 decisions under integration design 0.5
 
 This record applies to the managed BTC-USD experiment. The ten-project plan of
 24 December 2026 remains the baseline. Gate 1 passed all 66 tests, formatting,
@@ -12,7 +25,7 @@ strict Clippy and the five external refusal checks. Gate 3 stays separate.
 | D5 | The runner checks Planck's startup identity and stopped journal audit. Both Pauli logins must agree with the observed epoch. No cross-epoch recovery is authorized. |
 | D6 | The runner requires Rust and Cargo 1.97.0. Source repositories may be linked into the sibling directory. |
 
-## Dependency table amendment
+### Dependency table amendment
 
 | Crate | Additional development dependency |
 | --- | --- |

@@ -60,5 +60,28 @@ Keep wire v4 for the local rehearsal. Epoch changes alone grant no
 continuation. Distributed identity policy must be settled before rollout.
 Run `bash scripts/check_gate4a.sh` for the synthetic Planck restore check.
 Use `--docker` to compare the maintenance image with native evidence.
-Local runs under artifacts/gate4 do not certify AWS, feed recovery,
+Gate 4A alone does not certify AWS, feed recovery,
 Ferrumlog, remote fencing or S3 recovery.
+
+### Local Gate 4A and 4B rerun · 2026-12-25 UTC
+
+Faraday `a23c928ce154f8f3f719904c69d6b7c59ac5b95f` ran the two unmodified checks in one fresh checkout.
+Planck `94cf821f6632282c1f361f66dcae0ab2da0d5c28` supplied both runs.
+Maxwell `633c651f3a38cb32e3d3a77678fd7b8b81a76f98` supplied the UDP receiver for 4B.
+
+| Local report under `artifacts/gate4/` | SHA-256 |
+| --- | --- |
+| `local.dLHgfcSB/report.json` | `deb29ab7c1d29df3e5127f8aabf36a30331df1a85d657e6179787b7bda9bbbad` |
+| `feed.gXD7cFEh/report.json` | `a208dc1c5b9176cae1d5775aae19477893fe232331dff541e60fd70d434a58eb` |
+
+- `bash scripts/check_gate4a.sh` restored both stopped histories after
+  SIGTERM and SIGKILL. Each audit found one trade and zero resting orders.
+  The native check rejected 11 damaged recovery sets across both trials.
+- `bash scripts/check_gate4b.sh` recovered the 6,000-lot bid by UDP in
+  both trials. On resume the two events replayed and a third deleted the
+  bid. Each new receiver counted one foreign datagram and ended synchronized
+  with an empty book.
+
+These checks cover coordinated local paper recovery. Gate 4 remains open.
+The run excludes Docker parity, same-endpoint recovery, unattended failover,
+Ferrumlog outage recovery, AWS, S3 restore and live trading.
