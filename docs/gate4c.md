@@ -31,3 +31,26 @@ Negative tests use damaged copies. Evidence stays in artifacts/gate4/events.*.
 
 This covers single-writer replay of retained reports after venue restart.
 It makes no ledger postings. Live streaming, quorum failover and AWS remain open.
+
+## Gate 4C.3 — local Raft failover
+
+Run `bash scripts/check_gate4c3.sh PATH_TO_EVENTS_DIRECTORY` with the
+retained 4C.2 evidence and the same pinned Ferrumlog archive. Verify the
+source and stream digests and require unchanged 4C.2 scripts and pins.
+Run the seven cluster tests and replay the ten verified paper reports
+through three loopback nodes with separate storage.
+After reports 3 and 8, kill the elected leader between the buyer and
+seller reports. Both survivors must agree on a new leader in a higher
+term and serve the exact prefix before the writer appends the suffix.
+Restart the old leader on its original data. Require all three local
+reads to match and replay to leave the applied index unchanged.
+
+Retain status tables, per-node streams, logs and the report under
+artifacts/gate4/raft.*. Stop on ambiguous writes. This covers one
+writer and acknowledged prefixes on one host. Lost acknowledgements,
+multi-host fencing and AWS remain outside this drill. Gate 4 stays open.
+
+Planck follow-up. A fresh 4C.2 run can observe the restart cancellation
+after the client prints "caught up". The pinned test requires it in the
+retained replay. Keep that test strict. This drill consumes a previously
+verified stream and does not retest the venue restart.
