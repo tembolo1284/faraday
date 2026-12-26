@@ -37,3 +37,21 @@ grep -Fq 'test result: ok. 7 passed; 0 failed; 0 ignored;' "$out/cluster.txt"
 } > "$out/source.txt"
 python3 -IB scripts/gate4_raft.py "$tmp" "$out"
 sha256sum "$out/report.json"
+
+if [[ ${2:-} == --lost-reply ]]; then
+    mkdir "$out/reply"
+
+    TMPDIR="$tmp" cargo test --locked \
+        --manifest-path "$tmp/ferrumlog/Cargo.toml" \
+        -p fl-client \
+        --test client \
+        ambiguous_writes_are_retried_only_when_asked \
+        -- --exact 2>&1 | tee "$out/reply/client-test.txt"
+
+    grep -Fq 'test result: ok. 1 passed; 0 failed;' \
+        "$out/reply/client-test.txt"
+
+    python3 -IB scripts/gate4_reply.py "$tmp" "$out/reply"
+
+    sha256sum "$out/reply/report.json"
+fi

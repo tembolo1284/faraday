@@ -70,3 +70,21 @@ Two preliminary pairs and one publication pair exercise SIGTERM and
 SIGKILL. Only the final ten reports enter Ferrumlog. Keep prior evidence
 with its original checkout. This coordination applies to one synthetic
 fixture. Uncoordinated startup and lost write replies remain open.
+
+## Gate 4C.5 — lost produce replies
+
+Run `bash scripts/check_gate4c3.sh EVENTS_DIRECTORY --lost-reply`.
+After the usual cluster check, start a fresh three-node loopback cluster.
+Withhold the reply for offset 3 and withhold the request for offset 8.
+Each writer must time out after one try. Kill the leader and wait for
+a higher term with a new committed entry before reading both survivors.
+
+Only identical exact prefixes are eligible. Skip an observed record.
+Append an absent record once. Stop on disagreement or any other prefix.
+Require exact replay on all three nodes and an unchanged applied index.
+Evidence stays under the Raft run's reply directory.
+
+This relies on a single isolated writer, one unresolved request and a
+confirmed new leader. A stale follower read alone cannot authorize retry.
+The relay only handles the pinned local uncompressed unary fixture.
+Gate 4 remains open. No multi-writer, remote or live guarantees.
