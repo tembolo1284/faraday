@@ -55,3 +55,12 @@ if [[ ${2:-} == --lost-reply ]]; then
 
     sha256sum "$out/reply/report.json"
 fi
+
+if [[ ${FARADAY_QUORUM:-0} == 1 ]]; then
+    mkdir "$out/quorum"
+    cargo test --locked --manifest-path "$tmp/ferrumlog/Cargo.toml" -p fl-raft --lib \
+        2>&1 | tee "$out/quorum/core.txt"
+    grep -Fq 'test result: ok. 32 passed; 0 failed;' "$out/quorum/core.txt"
+    python3 -IB scripts/gate4_quorum.py "$tmp" "$out/quorum"
+    sha256sum "$out/quorum/report.json"
+fi

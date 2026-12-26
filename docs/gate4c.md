@@ -88,3 +88,19 @@ This relies on a single isolated writer, one unresolved request and a
 confirmed new leader. A stale follower read alone cannot authorize retry.
 The relay only handles the pinned local uncompressed unary fixture.
 Gate 4 remains open. No multi-writer, remote or live guarantees.
+
+## Gate 4C.6 — losing and restoring quorum
+
+Run `FARADAY_QUORUM=1 bash scripts/check_gate4c3.sh EVENTS_DIRECTORY`.
+The fresh three-node cluster uses the same ten retained paper reports.
+At offsets 3 and 8, kill both followers. Require one unconfirmed proposal,
+leader step-down, an extra log entry, unchanged commit and applied indexes,
+and an unchanged visible stream.
+
+At 3, restore one follower alongside the isolated node. At 8, stop the
+isolated node and restore both followers first. Require a higher term,
+a new committed entry and identical exact prefixes on the recovered pair.
+The first pair must contain the record. The second must omit it.
+Reconcile once and verify all three streams and a stable replay index.
+Keep the quorum directory with the baseline run. This single-writer drill
+covers process loss on one host. Gate 4 stays open.
