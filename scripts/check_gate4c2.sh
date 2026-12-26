@@ -111,7 +111,7 @@ trap - ERR
 
     sha256sum \
         versions.env \
-        scripts/{gate4c.py,gate4_events.py,check_gate4c2.sh}
+        scripts/{gate4c.py,gate4_events.py,check_gate4c2.sh,gate4_ready.py,test-gate4-ready.py}
 
     (
         cd "$tmp"
@@ -124,6 +124,11 @@ trap - ERR
 
 } > "$out/source.txt"
 
+for i in 1 2; do
+    mkdir "$out/round-$i"
+    python3 -IB scripts/test-gate4-ready.py "$tmp" "$out/round-$i"
+done
 python3 -IB scripts/gate4_events.py "$tmp" "$out"
+(cd "$out" && sha256sum {round-1/,round-2/,}{SIGTERM,SIGKILL}/prelogin.txt > readiness.sha256)
 
 sha256sum "$out/report.json"

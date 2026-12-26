@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 prev=$(head -1 "$src/source.txt")
 [[ $prev =~ ^[0-9a-f]{40}$ ]]
 git merge-base --is-ancestor "$prev" HEAD
-git diff --exit-code "$prev" HEAD -- versions.env scripts/{gate4c.py,gate4_events.py,check_gate4c2.sh}
+git diff --exit-code "$prev" HEAD -- versions.env scripts/{gate4c.py,gate4_events.py,check_gate4c2.sh,gate4_ready.py,test-gate4-ready.py}
 arc=${FERRUMLOG_ARCHIVE:-$HOME/ferrumlog-be5eac3ec358.tar.gz}
 echo "f5d6c2a5cf0c4360bc8c2cb76e616911a8633513c2919e9f5f129ae6005cdae0  $arc" | sha256sum -c -
 mkdir -p artifacts/gate4

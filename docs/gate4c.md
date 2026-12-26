@@ -54,3 +54,19 @@ Planck follow-up. A fresh 4C.2 run can observe the restart cancellation
 after the client prints "caught up". The pinned test requires it in the
 retained replay. Keep that test strict. This drill consumes a previously
 verified stream and does not retest the venue restart.
+
+## Gate 4C.4 — coordinate paper client login after restart
+
+Run 4C.2 followed by 4C.3 using the new events directory. The original
+Planck test and venue stay pinned. The listener can be ready before
+the gateway retains the cancellation. For this isolated fixture, wait
+for a complete stats sample with four rebuilt reports, one unsent report,
+one disconnect cancellation, zero resting orders and no prior logins.
+The counters guide login timing. The client must still replay the exact
+6,000-lot cancellation as report 3 before catch-up. Check the stopped
+journal in every run. A timeout fails the run without retrying it.
+
+Two preliminary pairs and one publication pair exercise SIGTERM and
+SIGKILL. Only the final ten reports enter Ferrumlog. Keep prior evidence
+with its original checkout. This coordination applies to one synthetic
+fixture. Uncoordinated startup and lost write replies remain open.

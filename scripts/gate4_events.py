@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate4c as g
+import gate4_ready
 
 tmp, out = map(Path, sys.argv[1:])
 apps, fl = tmp / "build/apps", tmp / "target/debug"
@@ -28,7 +29,7 @@ def collect(death):
     d = out / death.name
     d.mkdir()
 
-    trial(apps, d, death)
+    gate4_ready.replay(trial, apps, d, death)
 
     g.check(
         g.sha(d / "catalog") ==
