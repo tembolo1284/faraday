@@ -10,7 +10,7 @@ The reviewed application revisions are:
 
 | Application | Git revision |
 |---|---|
-| Planck | `562e2460570b4b5a82f1b960a016028ae31fad73` |
+| Planck | `94cf821f6632282c1f361f66dcae0ab2da0d5c28` |
 | Maxwell | `633c651f3a38cb32e3d3a77678fd7b8b81a76f98` |
 
 The default image configuration is:
