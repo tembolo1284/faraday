@@ -132,7 +132,7 @@ def trial(root, tools, death):
     return dict(history=history, transition=death.name, sessions=records, protected=before)
 
 
-def exercise(run, digest, tree):
+def exercise(run, digest, tree, *, fork=False):
     native = run/"native"
     manifest = json.loads((native/"run/gate3/manifest.json").read_bytes())
     hashes = manifest["hashes"]
@@ -140,7 +140,9 @@ def exercise(run, digest, tree):
     pin = dict(x.split() for x in Path("fixtures/gate4d.pins").read_text().splitlines())
     check(pins == manifest["commits"] and pins["planck"] == pin["planck"] and
           hashes[CAT.name] == sha(CAT), "wrong package or catalog")
-    out = Path(tempfile.mkdtemp(prefix="fence.", dir=run.parent))
+    if fork:
+        check(pins == dict(pin, faraday=pins.get("faraday")), "unexpected sibling pins")
+    out = Path(tempfile.mkdtemp(prefix="fork." if fork else "fence.", dir=run.parent))
     print("Local ownership evidence", out, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         tools = Path(tmp)
@@ -152,9 +154,15 @@ def exercise(run, digest, tree):
                 exe.write_bytes(package.extractfile(member).read())
                 check(sha(exe) == hashes[name], "binary mismatch")
                 exe.chmod(0o700)
-        trials = [trial(out/s.name, tools, s) for s in (signal.SIGTERM, signal.SIGKILL)]
-    check(len({t["history"] for t in trials}) == 2, "reused history")
-    report = dict(schema="faraday-owner-v1", scope="loopback", live_trading=False,
+        if fork:
+            from gate4_fork import demonstrate
+            schema = "faraday-v4-fork-v1"
+            trials = [demonstrate(out, tools)]
+        else:
+            schema = "faraday-owner-v1"
+            trials = [trial(out/s.name, tools, s) for s in (signal.SIGTERM, signal.SIGKILL)]
+            check(len({t["history"] for t in trials}) == 2, "reused history")
+    report = dict(schema=schema, scope="loopback", live_trading=False,
                   source=run.name, digest=digest, pins=pins, trials=trials)
     (out/"report.json").write_text(json.dumps(report, sort_keys=True, indent=2)+"\n")
     (out/"faraday.tree").write_text(tree+"\n")

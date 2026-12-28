@@ -88,3 +88,48 @@ host has a separate lock. Keep remote admission blocked until the old
 writer can be fenced at the point of acceptance, the new venue identity
 and continuation are verified and outstanding claims are reconciled.
 Decide wire v5 before distributed tests. Gate 4 stays open.
+
+### Gate 4G.2 | Copied journals and order admission
+
+Keep v4 for coordinated local paper. Require a distinct v5 order-entry
+profile before distributed writes. Remote admission remains disabled.
+
+Run `./faraday fork RUN SHA256` with a verified paper package. This negative
+control creates an empty disposable history, stops it and resumes two
+copies on loopback. Pause A after login and queue a synthetic IOC on its
+open socket. Let B accept the identical IOC, then resume A while B is up.
+Expect identical history, generation, client and order IDs, distinct epochs
+and two independently valid journals. Each copy cancels one lot unfilled.
+The driver deliberately duplicates the request without Pauli or riskrt.
+A successful reproduction establishes the hazard. Gate 4 stays open.
+Keep the printed digest for `./faraday verify fork.NAME SHA256`.
+Never adopt either branch or use an operational journal for this test.
+
+#### Admission contract for the next experiment
+
+1. Bind the authenticated peer and a fresh challenge to the expected
+   venue, history, generation, epoch, catalog digest, committed journal
+   position and prefix digest, writer term and writer instance. Pauli
+   checks the binding against an independent ownership record before
+   sending. Refuse unknown identity, stale proofs and v4 fallback.
+   Bind reports to that session and the committed command position.
+   Keep feed recovery versioning separate from order entry.
+2. Serialize ownership changes and command commits in one authoritative
+   log. Each new order and cancel binds its session, writer term, instance,
+   durable request ID and payload. Atomically compare the current owner
+   and append once per logical request across terms. Reject conflicting
+   reuse. A login check followed by a private journal append can race.
+3. Only committed commands may change order IDs, matching state or
+   externally visible reports. Include disconnect and restart cancels.
+   If authority is unavailable, stop writes. A replacement must recover
+   the complete committed prefix and reconcile outstanding claims and
+   holds before reopening. A partitioned writer must lose admission even
+   on an existing socket. The current Ferrumlog audit follows execution.
+4. Preserve the riskrt reservation and Pauli claim if the outcome is
+   unknown. Reconcile against the original binding and authoritative
+   terminal evidence. Never resend or release on a timeout or epoch change.
+
+Test both orderings. If A commits first and loses its reply, B must recover
+that command exactly once. If transfer commits first, A must have zero
+effects, including on queued commands. Require refusal during loss of
+authority. This drill implements neither v5 nor distributed ownership.
