@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path.cwd()/"scripts"))
 import gate4c as log
 
 store = Path.home()/"faraday-evidence"
-usage = "./faraday status | pins | inventory | verify [RUN SHA256] | test"
+usage = "./faraday status | pins | inventory | verify [RUN SHA256] | test | fence RUN SHA256"
 
 
 def git(*args):
@@ -96,6 +96,22 @@ def test():
 
 
 def main(cmd, *args):
+    if cmd == "verify" and len(args) == 2 and re.fullmatch(r"fence\.[A-Za-z0-9_-]+", args[0]):
+        return verify(store/args[0], args[1])
+    if cmd == "fence" and len(args) == 2:
+        import gate4_owner
+        require(re.fullmatch(r"paper\.[A-Za-z0-9_-]+", args[0]), usage)
+        run = store/args[0]
+        verify_run(run, args[1])
+        git("ls-files", "--error-unmatch", "scripts/gate4_owner.py")
+        git("diff", "--quiet")
+        tree = git("write-tree")
+        out, digest = gate4_owner.exercise(run, args[1], tree)
+        git("diff", "--quiet")
+        require(git("write-tree") == tree, "checkout changed")
+        verify(out, digest)
+        print("Recheck with ./faraday verify", out.name, digest)
+        return
     if cmd == "verify" and len(args) == 2:
         require(re.fullmatch(r"paper\.[A-Za-z0-9_-]+",args[0]), "use the paper run name")
         return verify_run(store/args[0], args[1])

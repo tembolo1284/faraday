@@ -59,3 +59,32 @@ Keep deployment separate from failure injection. Remote identity,
 single-writer protection, AWS recovery and replacement-host restore
 remain open. Before retiring a worktree, check for unmerged changes,
 back up ignored evidence and verify the copy. Review removal separately.
+
+## Gate 4 distributed acceptance
+
+Gates 1 through 3 passed for the pinned local BTC-USD paper path.
+The managed restart, Maxwell feed recovery and Ferrumlog publication
+checks remain separate. Reconcile the AWS execution, late UDP, late TCP
+and gated TCP scenarios with the pinned images. Add the managed BTC
+case, feed and log recovery, and S3 restore on a replacement host.
+The supervised remote Ferrumdesk workflow belongs to Gate 5.
+
+### Gate 4G.1 local ownership handoff
+
+Use `./faraday fence RUN SHA256` with a trusted paper run and the digest
+printed by `./faraday test`. Keep the original evidence. The command
+verifies the package, uses its Planck binaries and creates separate
+loopback histories. Each trial sends one synthetic one-lot BTC-USD IOC
+into an empty book. The replacement only reads reports.
+
+Pause the writer and require a rival to fail on the same journal.
+Wait for confirmed exit before rotating the disposable client token.
+Check the stopped audits, session exclusivity, replay and command count.
+Save the printed fence name and digest for `./faraday verify RUN SHA256`.
+
+This drill covers a local cooperating lock and token rotation on restart.
+It grants no Pauli claim or riskrt approval. A copied journal on another
+host has a separate lock. Keep remote admission blocked until the old
+writer can be fenced at the point of acceptance, the new venue identity
+and continuation are verified and outstanding claims are reconciled.
+Decide wire v5 before distributed tests. Gate 4 stays open.
