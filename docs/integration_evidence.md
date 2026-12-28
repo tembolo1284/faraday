@@ -85,3 +85,11 @@ Maxwell `633c651f3a38cb32e3d3a77678fd7b8b81a76f98` supplied the UDP receiver for
 These checks cover coordinated local paper recovery. Gate 4 remains open.
 The run excludes Docker parity, same-endpoint recovery, unattended failover,
 Ferrumlog outage recovery, AWS, S3 restore and live trading.
+
+### Managed paper package, Docker parity and Ferrumlog
+
+Gate 4D packaged the pinned BTC-USD workflow. Gate 4E compared six
+managed restart cases, both funding cases and separate Maxwell recovery.
+Gate 4F checked 30 reports for six trades on three local replicas across
+two leader losses with zero replay appends. The accepted commits and
+manifest digests are in `fixtures/gate4.accepted`. Gate 4 remains open.

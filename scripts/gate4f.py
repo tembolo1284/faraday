@@ -135,6 +135,9 @@ def publish(rows):
 
 if __name__ == "__main__":
     rows = load()
+    if sys.argv[1] == "--verify":
+        check(g.stream(rows) == (out/"expected.tsv").read_bytes(), "journal mismatch")
+        sys.exit(0)
     (out/"expected.tsv").write_bytes(g.stream(rows))
     print("Verified 6 managed settlements and 30 sealed paper reports", flush=True)
     try:

@@ -40,3 +40,22 @@ Use `scripts/paper_spot_recovery.sh pin ROOT PINS` once for a reviewed set of
 commits and `scripts/paper_spot_recovery.sh run ROOT PINS` for a fresh paper
 experiment. A failure leaves evidence in place. Never retry a send or infer
 a cancellation from a disconnect. No live trading or venue restart is enabled.
+
+## Gate 4 local paper operations
+
+From the repository root, `./faraday verify` reads the published 4E and
+4F evidence under ~/faraday-evidence. Each recorded manifest must match
+exactly one folder. Keep the original journals and full Git history.
+
+For a fresh run use `./faraday test` on a clean checkout. It runs 4D,
+4E and 4F in sequence, including local process kills. Use the pinned
+sibling sources, cached Rust 1.97 dependencies, C++ toolchain, local
+Linux Docker and Gate 4C Ferrumlog archive. PLANCK_REPO can override
+the Planck cache. See gate4d.md, gate4e.md and gate4f.md for prerequisites.
+Record the printed run name and SHA-256 separately for future verification.
+Each paper.* directory contains native, docker and raft evidence.
+
+Keep deployment separate from failure injection. Remote identity,
+single-writer protection, AWS recovery and replacement-host restore
+remain open. Before retiring a worktree, check for unmerged changes,
+back up ignored evidence and verify the copy. Review removal separately.

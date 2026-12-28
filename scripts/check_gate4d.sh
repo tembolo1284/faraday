@@ -6,7 +6,12 @@ export GIT_NO_REPLACE_OBJECTS=1 RUSTUP_TOOLCHAIN=1.97.0 CARGO_NET_OFFLINE=true
 [[ -z $(git status --porcelain) ]] || { echo "Dirty Faraday checkout"; exit 1; }
 [[ $(rustc -V) == "rustc 1.97.0 "* && $(cargo -V) == "cargo 1.97.0 "* ]]
 mkdir -p artifacts/gate4
-out=$(mktemp -d "$PWD/artifacts/gate4/stack.XXXXXXXX")
+if [[ -n ${FARADAY_STAGE_OUT:-} ]]; then
+    out=$FARADAY_STAGE_OUT
+    mkdir -- "$out"
+else
+    out=$(mktemp -d "$PWD/artifacts/gate4/stack.XXXXXXXX")
+fi
 echo "Evidence $out"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -23,7 +28,7 @@ for i in "${!names[@]}"; do
     if [[ $name == faraday ]]; then repo=$PWD; fi
     if [[ $name == planck ]]; then
         repo=
-        for p in "${PLANCK_REPO:-}" "$HOME/riskrt-gate3/planck" "$HOME/cpp-workspace/planck" "$HOME/cpp-workspace/faraday/sources/planck"; do
+        for p in "${PLANCK_REPO:-}" "$HOME/.cache/faraday/planck-94cf821.git" "$HOME/riskrt-gate3/planck" "$HOME/cpp-workspace/planck" "$HOME/cpp-workspace/faraday/sources/planck"; do
             if [[ -d $p && $(git -C "$p" rev-parse --verify "$rev^{tree}" 2>/dev/null) == 36ac505b2b6724689e55227fa58dcabb505292f4 ]]; then
                 repo=$p
                 break

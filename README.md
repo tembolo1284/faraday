@@ -8,6 +8,12 @@ Faraday is the infrastructure and integration-testing repository for a small ele
 | [Maxwell](https://github.com/tembolo1284/maxwell) | Rust market-data ingestion, sequencing, recovery and order-book reconstruction |
 | Faraday | Reproducible builds, orchestration, integration tests and operational tooling |
 
+## Managed BTC-USD paper checks
+
+Run `./faraday` for status, `./faraday pins` for revisions and
+`./faraday inventory` for local evidence and worktrees.
+See [the paper workflow](docs/integration_design.md) for verification and tests.
+
 ## Quick start
 
 From the Faraday root, on a Linux host with Docker Engine and Compose v2-compatible CLI:

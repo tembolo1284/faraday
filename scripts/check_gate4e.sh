@@ -17,7 +17,12 @@ export DOCKER_HOST=$endpoint
 [[ $(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') == linux/amd64 ]] ||
     { echo "Start the local Linux Docker engine with WSL integration"; exit 1; }
 mkdir -p "$HOME/faraday-evidence"
-out=$(mktemp -d "$HOME/faraday-evidence/batch09.XXXXXXXX")
+if [[ -n ${FARADAY_STAGE_OUT:-} ]]; then
+    out=$FARADAY_STAGE_OUT
+    mkdir -- "$out"
+else
+    out=$(mktemp -d "$HOME/faraday-evidence/batch09.XXXXXXXX")
+fi
 echo "Evidence $out"
 tmp=$(mktemp -d "$HOME/faraday-build.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT

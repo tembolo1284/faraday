@@ -18,7 +18,12 @@ verify() (
 )
 verify
 mkdir -p "$HOME/faraday-evidence"
-out=$(mktemp -d "$HOME/faraday-evidence/batch10.XXXXXXXX")
+if [[ -n ${FARADAY_STAGE_OUT:-} ]]; then
+    out=$FARADAY_STAGE_OUT
+    mkdir -- "$out"
+else
+    out=$(mktemp -d "$HOME/faraday-evidence/batch10.XXXXXXXX")
+fi
 echo "Evidence $out"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT

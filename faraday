@@ -1,0 +1,134 @@
+#!/usr/bin/python3 -IB
+"""Faraday local paper operations. No arguments shows status."""
+import hashlib, os, re, subprocess as sp, sys, tempfile
+from pathlib import Path
+
+os.umask(0o077)
+os.environ.update(GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
+os.chdir(Path(__file__).resolve().parent)
+sys.path.insert(0, str(Path.cwd()/"scripts"))
+import gate4c as log
+
+store = Path.home()/"faraday-evidence"
+usage = "./faraday status | pins | inventory | verify [RUN SHA256] | test"
+
+
+def git(*args):
+    return sp.check_output(["git", *args], text=True).strip()
+
+
+def require(ok, why):
+    if not ok:
+        raise SystemExit("STOP - " + str(why))
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify(folder, digest, revision=None):
+    require(re.fullmatch("[0-9a-f]{64}", digest), "expected SHA-256")
+    require(sha(folder/"evidence.sha256") == digest, f"manifest mismatch in {folder}")
+    sp.run(["sha256sum","--strict","--quiet","-c","evidence.sha256"], cwd=folder, check=True)
+    if revision:
+        require(re.fullmatch("[0-9a-f]{40}", revision), "Faraday commit")
+        require((folder/"faraday.tree").read_text().strip() == git("rev-parse",revision+"^{tree}"),
+                f"source mismatch in {folder}")
+    print("Verified", folder, flush=True)
+
+
+def published():
+    folders = []
+    for line in Path("fixtures/gate4.accepted").read_text().splitlines():
+        label, rev, digest = line.split()
+        found = [p.parent for p in store.glob(label+".*/evidence.sha256") if sha(p) == digest]
+        require(len(found) == 1, f"expected one verified {label} manifest, found {len(found)}")
+        verify(found[0], digest, rev)
+        folders.append(found[0])
+    compare(*folders)
+
+
+def compare(parity, raft):
+    require((parity/"evidence.sha256").read_bytes() == (raft/"baseline.sha256").read_bytes(),
+            "wrong Docker baseline")
+    sp.run([sys.executable,"-IB","scripts/gate4f.py","--verify",raft],
+           env=dict(os.environ, GATE4E=str(parity)), check=True)
+    stream = (raft/"expected.tsv").read_bytes()
+    for n in (1,2,3):
+        require((raft/f"replay-{n}.tsv").read_bytes() == stream, f"replica {n}")
+    print("PASS 30 managed reports matched the journals and all three replicas. Gate 4 OPEN.")
+
+
+def verify_run(run, digest):
+    native, parity, raft = (run/name for name in ("native","docker","raft"))
+    verify(raft, digest)
+    verify(parity, sha(raft/"baseline.sha256"))
+    verify(native, sha(parity/"baseline.sha256"))
+    require((native/"pins").read_bytes() == (parity/"pins").read_bytes(), "pin mismatch")
+    rev = dict(x.split() for x in (native/"pins").read_text().splitlines())["faraday"]
+    require(re.fullmatch("[0-9a-f]{40}", rev), "unrecognized revision")
+    tree = git("rev-parse",rev+"^{tree}")
+    require(all((d/"faraday.tree").read_text().strip() == tree for d in (parity,raft)), "mixed trees")
+    compare(parity, raft)
+
+
+def test():
+    head = git("rev-parse","HEAD")
+    def clean():
+        require(git("rev-parse","HEAD") == head and not git("status","--porcelain"), "review checkout")
+    clean()
+    store.mkdir(exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix="paper.",dir=store))
+    print("Paper run", run, flush=True)
+    prior = None
+    for stage, label in zip("def", ("native","docker","raft")):
+        dest = run/label
+        args = [prior, sha(prior/"evidence.sha256")] if prior else []
+        if stage == "f":
+            args.append(head)
+        sp.run(["bash",f"scripts/check_gate4{stage}.sh",*args], check=True,
+               env=dict(os.environ,FARADAY_STAGE_OUT=str(dest)))
+        clean()
+        prior = dest
+    digest = sha(run/"raft/evidence.sha256")
+    verify_run(run, digest)
+    print("Recheck with ./faraday verify",run.name,digest)
+
+
+def main(cmd, *args):
+    if cmd == "verify" and len(args) == 2:
+        require(re.fullmatch(r"paper\.[A-Za-z0-9_-]+",args[0]), "use the paper run name")
+        return verify_run(store/args[0], args[1])
+    require(not args, usage)
+    if cmd == "status":
+        print(git("status","-sb"), git("log","-1","--oneline"), sep="\n")
+        print("Gate 4 OPEN | local paper only |", store)
+        print(usage)
+    elif cmd == "pins":
+        print(Path("fixtures/gate4d.pins").read_text().strip())
+        print("ferrumlog",log.PIN)
+        print("faraday",git("rev-parse","HEAD"))
+    elif cmd == "inventory":
+        for line in git("-c","core.quotePath=false","worktree","list","--porcelain").splitlines():
+            if line.startswith("worktree "):
+                path = Path(line[9:])
+                old = path/"artifacts/gate4"
+                print(path, "| Gate 4 entries:", len(list(old.iterdir())) if old.is_dir() else 0)
+        print("Evidence folders under",store)
+        for path in sorted(store.glob("*")):
+            if path.is_dir():
+                print(" ",path.name)
+    elif cmd == "verify":
+        published()
+    elif cmd == "test":
+        test()
+    elif cmd in ("help","--help","-h"):
+        print(usage)
+    else:
+        raise SystemExit(usage)
+
+
+try:
+    main(*(sys.argv[1:] or ["status"]))
+except (OSError,sp.CalledProcessError,ValueError,KeyError) as error:
+    raise SystemExit(f"STOP - {error}")
