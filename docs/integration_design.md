@@ -207,3 +207,24 @@ which is the residue that items 2 and 3 of the admission contract
 would prevent. The record does not check the journal digest. The
 granter must. Keep the printed digest for
 `./faraday verify handoff.NAME SHA256`. Gate 4 stays open.
+
+### Gate 5A remote | Desk watchers in containers
+
+Run `bash scripts/check_desk.sh`. It archives Pauli, riskrt and
+Planck's planck-wire crate at the revisions in `fixtures/desk.pins`.
+It builds Pauli's `desk_observation` and riskrt's `desk_exposure`
+examples offline with Rust 1.97.0. Each binary is staged with its
+loader and libraries into an image with no base image, built without
+network. `compose.desk.yaml` runs both with no network, a read-only
+root, no capabilities and the caller's user id. Only the snapshot
+directory is writable.
+
+The check runs Pauli's fictional fixture and then riskrt's exposure
+summary, natively and in the containers. Expect identical files,
+modes and owner, a snapshot marked paper and a refused live action.
+Keep the printed digest for `./faraday verify desk.NAME SHA256`.
+
+This is a paper fixture only. No credentials, no Coinbase read and no
+AWS host are involved. These pins are separate from
+`fixtures/gate4d.pins`, which is unchanged. The watchers are still
+Cargo examples in their own repositories.

@@ -96,7 +96,7 @@ def test():
 
 
 def main(cmd, *args):
-    if cmd == "verify" and len(args) == 2 and re.fullmatch(r"(?:fence|fork|settle|guard|handoff)\.[A-Za-z0-9_-]+", args[0]):
+    if cmd == "verify" and len(args) == 2 and re.fullmatch(r"(?:fence|fork|settle|guard|handoff|desk)\.[A-Za-z0-9_-]+", args[0]):
         return verify(store/args[0], args[1])
     if cmd == "settle" and len(args) == 2:
         require(re.fullmatch(r"fork\.[A-Za-z0-9_-]+", args[0]), usage)

@@ -1,0 +1,94 @@
+name: ${COMPOSE_PROJECT_NAME:-faraday}-desk
+
+# ============================================================
+# View-only desk watchers
+#
+# Display aids only. No order, preview, transfer or trading
+# authority. No network and no credentials in this file yet.
+# ============================================================
+
+services:
+
+  # ==========================================================
+  # Pauli desk observation
+  # ==========================================================
+
+  desk-observer:
+    image: ${DESK_OBSERVER_IMAGE:-faraday-desk-observer:dev}
+    pull_policy: never
+
+    user: "${DESK_UID:-10001}:${DESK_GID:-10001}"
+
+    command:
+      - "fixture"
+      - "/snapshot"
+      - "--marks"
+      - "--history"
+
+    volumes:
+      - type: bind
+        source: ${DESK_SNAPSHOT:-./tmp/desk-snapshot}
+        target: /snapshot
+
+    network_mode: none
+    read_only: true
+    restart: "no"
+
+    stop_signal: SIGTERM
+    stop_grace_period: ${SHUTDOWN_TIMEOUT_SECONDS:-15}s
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ==========================================================
+  # riskrt desk exposure summary
+  # ==========================================================
+
+  desk-exposure:
+    image: ${DESK_EXPOSURE_IMAGE:-faraday-desk-exposure:dev}
+    pull_policy: never
+
+    user: "${DESK_UID:-10001}:${DESK_GID:-10001}"
+
+    command:
+      - "publish"
+      - "/snapshot"
+      - "/policy/exposure-policy.json"
+
+    volumes:
+      - type: bind
+        source: ${DESK_SNAPSHOT:-./tmp/desk-snapshot}
+        target: /snapshot
+
+      - type: bind
+        source: ${DESK_POLICY:-./tmp/exposure-policy.json}
+        target: /policy/exposure-policy.json
+        read_only: true
+
+    network_mode: none
+    read_only: true
+    restart: "no"
+
+    stop_signal: SIGTERM
+    stop_grace_period: ${SHUTDOWN_TIMEOUT_SECONDS:-15}s
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
