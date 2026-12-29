@@ -228,3 +228,22 @@ This is a paper fixture only. No credentials, no Coinbase read and no
 AWS host are involved. These pins are separate from
 `fixtures/gate4d.pins`, which is unchanged. The watchers are still
 Cargo examples in their own repositories.
+
+### Gate 5A remote | One live read through the containers
+
+Run `bash scripts/check_desk_live.sh DESK_RUN SHA256` with a verified
+`scripts/check_desk.sh` run. It reuses that run's two images and
+refuses any other. `compose.desk.live.yaml` is an overlay. It gives
+the observer the default bridge network and mounts the View-only key
+file read-only. The exposure summary keeps no network and no key.
+
+The check reads Coinbase once, publishes the exposure summary and
+verifies all four files in the containers. Expect a snapshot marked
+live, four files refreshed by this run, your ownership, private Pauli
+files and no key material in the snapshot or the evidence. The
+evidence holds counts only. Balances stay in the snapshot directory,
+`~/desk-snapshots/container-live` by default. Keep the printed digest
+for `./faraday verify desklive.NAME SHA256`.
+
+This is one supervised read on the local machine. No order authority,
+no long-running service and no AWS host are involved.

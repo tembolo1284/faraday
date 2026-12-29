@@ -1,0 +1,37 @@
+# ============================================================
+# Live overlay for compose.desk.yaml
+#
+# Use both files together. The observer reads Coinbase with a
+# View-only key file mounted read-only. The exposure summary
+# keeps no network and sees no credentials.
+# ============================================================
+
+services:
+
+  desk-observer:
+    command:
+      - "live"
+      - "/credentials/coinbase.env"
+      - "/snapshot"
+      - "--watch"
+      - "${DESK_WATCH_SECONDS:-15}"
+      - "--marks"
+      - "${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD}"
+      - "--history"
+      - "${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD}"
+
+    volumes:
+      - type: bind
+        source: ${DESK_CREDENTIALS:-./tmp/desk-credentials.env}
+        target: /credentials/coinbase.env
+        read_only: true
+
+    network_mode: bridge
+
+  desk-exposure:
+    command:
+      - "publish"
+      - "/snapshot"
+      - "/policy/exposure-policy.json"
+      - "--watch"
+      - "${DESK_WATCH_SECONDS:-15}"
