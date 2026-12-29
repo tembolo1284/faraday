@@ -133,3 +133,30 @@ Test both orderings. If A commits first and loses its reply, B must recover
 that command exactly once. If transfer commits first, A must have zero
 effects, including on queued commands. Require refusal during loss of
 authority. This drill implements neither v5 nor distributed ownership.
+
+### Gate 4G.2 | Ownership record and settlement
+
+Decision of 20261228 for paper. Detect and void before prevention.
+A session is valid only if its login names the current owner in an
+independent record. Reports from any other session are void. A claim
+sent on a void session stays unknown. Keep the hold and never resend.
+Items 2 and 3 of the admission contract stay as written. Never rely
+on this rule for unattended failover.
+
+Run `./faraday settle FORK SHA256` on a verified fork. It starts no
+process and opens no socket. It builds a local record of numbered
+terms and judges both recorded sessions twice, once per owner.
+Each term binds history, generation, epoch, writer, the seed journal
+digest and the previous entry. A hard link publishes it, so a second
+grant of the same term fails. Expect one admitted session per
+ordering and one void. Expect refusals before transfer and for a
+superseded seed, foreign history, repeated generation, reused epoch,
+skipped term, lost race and damaged record.
+
+The record is granted after the fact, so nothing was prevented.
+Wire v4 carries only the epoch. History and generation came from the
+startup log, which a remote client cannot read. Planck v5 must put
+history, generation and writer term in the login acceptance and let
+feed packets name the generation. Planck is not changed here.
+Keep the printed digest for `./faraday verify settle.NAME SHA256`.
+Gate 4 stays open.
