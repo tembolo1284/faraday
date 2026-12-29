@@ -180,3 +180,30 @@ and would still accept. A command already queued on the old owner's
 socket is not covered. That case needs a successor that resumes from
 the old owner's journal, a void session and reconciliation against
 the new owner. Pauli and riskrt are not in the path. Gate 4 stays open.
+
+### Gate 4G.2 | Handoff with a command in flight
+
+Run `./faraday handoff RUN SHA256` with a verified paper package. The
+original copy owns term 2 and the client is admitted there. Ownership
+then moves to a successor that resumes from a copy of the original's
+journal as generation 3 and is granted term 3. The grant names the
+digest of the journal at handoff. The successor's journal must extend
+those bytes. A copy of the seed does not and is refused.
+
+Commit first. The original accepts client order 1 and is killed. The
+driver records the reply and treats it as lost. The successor replays
+the same two reports once. The claim is terminal on the owner.
+
+Transfer first. The original is paused with client order 1 queued on
+its socket. After the transfer it resumes and still accepts the order.
+Its session is no longer the owner's, so those reports are void. The
+successor's login shows no client order and its journal holds none.
+The claim is void on the stale writer and absent on the owner. Nothing
+is resent. Releasing a hold on that evidence is left to Pauli and
+riskrt and is not exercised here.
+
+The stale writer was not stopped. Its journal holds one void order,
+which is the residue that items 2 and 3 of the admission contract
+would prevent. The record does not check the journal digest. The
+granter must. Keep the printed digest for
+`./faraday verify handoff.NAME SHA256`. Gate 4 stays open.

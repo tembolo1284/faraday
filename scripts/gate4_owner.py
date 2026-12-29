@@ -132,7 +132,7 @@ def trial(root, tools, death):
     return dict(history=history, transition=death.name, sessions=records, protected=before)
 
 
-def exercise(run, digest, tree, *, fork=False, guard=False):
+def exercise(run, digest, tree, *, fork=False, guard=False, handoff=False):
     native = run/"native"
     manifest = json.loads((native/"run/gate3/manifest.json").read_bytes())
     hashes = manifest["hashes"]
@@ -140,9 +140,10 @@ def exercise(run, digest, tree, *, fork=False, guard=False):
     pin = dict(x.split() for x in Path("fixtures/gate4d.pins").read_text().splitlines())
     check(pins == manifest["commits"] and pins["planck"] == pin["planck"] and
           hashes[CAT.name] == sha(CAT), "wrong package or catalog")
-    if fork or guard:
+    if fork or guard or handoff:
         check(pins == dict(pin, faraday=pins.get("faraday")), "unexpected sibling pins")
     kind = "guard." if guard else "fork." if fork else "fence."
+    kind = "handoff." if handoff else kind
     out = Path(tempfile.mkdtemp(prefix=kind, dir=run.parent))
     print("Local ownership evidence", out, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -155,7 +156,12 @@ def exercise(run, digest, tree, *, fork=False, guard=False):
                 exe.write_bytes(package.extractfile(member).read())
                 check(sha(exe) == hashes[name], "binary mismatch")
                 exe.chmod(0o700)
-        if guard:
+        if handoff:
+            from gate4_handoff import demonstrate
+            schema = "faraday-v4-handoff-v1"
+            trials = [demonstrate(out/name, tools, name)
+                      for name in ("commit_first", "transfer_first")]
+        elif guard:
             from gate4_guard import demonstrate
             schema = "faraday-v4-guard-v1"
             trials = [demonstrate(out/name, tools, name)
