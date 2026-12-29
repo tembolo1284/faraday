@@ -160,3 +160,23 @@ history, generation and writer term in the login acceptance and let
 feed packets name the generation. Planck is not changed here.
 Keep the printed digest for `./faraday verify settle.NAME SHA256`.
 Gate 4 stays open.
+
+### Gate 4G.2 | Client guard on two live copies
+
+Run `./faraday guard RUN SHA256` with a verified paper package. It
+repeats the copied-journal setup on loopback with the same binaries.
+Both copies stay up and both accept the login. The driver stands in
+for Pauli and applies the admission rule before any send. Before a
+grant it sends nothing. After term 2 is granted to one copy it sends
+one synthetic IOC there and nothing to the other. Run both orderings.
+
+Expect one order on the owner and none on the stale copy. The stale
+journal holds only the two startup closes and no reports. Expect
+refusals before transfer, for the rival grant and for the stale
+login. Keep the printed digest for `./faraday verify guard.NAME SHA256`.
+
+This fence is the client's. The venue cannot tell that it is stale
+and would still accept. A command already queued on the old owner's
+socket is not covered. That case needs a successor that resumes from
+the old owner's journal, a void session and reconciliation against
+the new owner. Pauli and riskrt are not in the path. Gate 4 stays open.

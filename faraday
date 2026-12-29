@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path.cwd()/"scripts"))
 import gate4c as log
 
 store = Path.home()/"faraday-evidence"
-usage = "./faraday status | pins | inventory | verify [RUN SHA256] | test | fence RUN SHA256 | fork RUN SHA256 | settle FORK SHA256"
+usage = "./faraday status | pins | inventory | verify [RUN SHA256] | test | fence RUN SHA256 | fork RUN SHA256 | settle FORK SHA256 | guard RUN SHA256"
 
 
 def git(*args):
@@ -96,7 +96,7 @@ def test():
 
 
 def main(cmd, *args):
-    if cmd == "verify" and len(args) == 2 and re.fullmatch(r"(?:fence|fork|settle)\.[A-Za-z0-9_-]+", args[0]):
+    if cmd == "verify" and len(args) == 2 and re.fullmatch(r"(?:fence|fork|settle|guard)\.[A-Za-z0-9_-]+", args[0]):
         return verify(store/args[0], args[1])
     if cmd == "settle" and len(args) == 2:
         require(re.fullmatch(r"fork\.[A-Za-z0-9_-]+", args[0]), usage)
@@ -111,17 +111,21 @@ def main(cmd, *args):
         verify(out, digest)
         print("Recheck with ./faraday verify", out.name, digest)
         return
-    if cmd in ("fence", "fork") and len(args) == 2:
+    if cmd in ("fence", "fork", "guard") and len(args) == 2:
         require(re.fullmatch(r"paper\.[A-Za-z0-9_-]+", args[0]), usage)
         run = store/args[0]
         verify_run(run, args[1])
         git("ls-files", "--error-unmatch", "scripts/gate4_owner.py")
-        if cmd == "fork":
+        if cmd != "fence":
             git("ls-files", "--error-unmatch", "scripts/gate4_fork.py")
+        if cmd == "guard":
+            git("ls-files", "--error-unmatch", "scripts/gate4_guard.py",
+                "scripts/gate4_settle.py")
         git("diff", "--quiet")
         tree = git("write-tree")
         import gate4_owner
-        out, digest = gate4_owner.exercise(run, args[1], tree, fork=cmd == "fork")
+        out, digest = gate4_owner.exercise(run, args[1], tree, fork=cmd == "fork",
+                                           guard=cmd == "guard")
         git("diff", "--quiet")
         require(git("write-tree") == tree, "checkout changed")
         verify(out, digest)
