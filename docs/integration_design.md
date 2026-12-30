@@ -297,3 +297,38 @@ the case a grant at start would stop, Planck's open decision D-23.
 
 Keep the printed digest for `./faraday verify v5.NAME SHA256`.
 Gate 4 stays open.
+
+### Gate 5A remote | Desk watchers as services
+
+`scripts/desk_service.sh` runs the two packaged watchers until told
+to stop. It takes the name and digest of a verified `desk.*` run and
+uses exactly those images.
+
+    bash scripts/desk_service.sh up DESK_RUN SHA256
+    bash scripts/desk_service.sh status
+    bash scripts/desk_service.sh down
+
+`compose.desk.service.yaml` adds two things to the live overlay. An
+init process, so a stop is prompt. A restart policy of five retries
+after a crash and then nothing, so a broken setup cannot loop against
+the venue. A failed read is not a crash. The watchers report it, keep
+the previous file and try again, and the desk shows the rows as stale.
+
+`status` prints which watchers run, how often each restarted and how
+old each snapshot file is. It prints no balance. It fails when a
+watcher is down or a file is older than three watch intervals.
+
+`check DESK_RUN SHA256` starts the services, waits for two full
+refreshes, verifies the four files, stops the services and confirms
+the snapshot is still there. Evidence is `deskservice.NAME`, counts
+only. Point the desk at the same directory:
+
+    cargo run -p ferrumdesk -- --ledger ~/desk-snapshots/container-live --env live
+
+Local only. Nothing here runs on AWS, and no trading authority exists
+in either image.
+
+The desk pins moved riskrt to de32d76 on 20261230. That revision
+values ADA, XRP and LINK. The earlier pin refused a limits file that
+names one of them. The exposure file then stopped refreshing while
+the Pauli files went on, which `status` reports as not healthy.

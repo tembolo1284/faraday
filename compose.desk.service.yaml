@@ -1,0 +1,18 @@
+# ============================================================
+# Service overlay for compose.desk.yaml and compose.desk.live.yaml
+#
+# Use all three files together, through scripts/desk_service.sh.
+# The watchers already keep going through a failed read. A crash
+# is retried five times and then left stopped, so a broken setup
+# cannot loop against the venue.
+# ============================================================
+
+services:
+
+  desk-observer:
+    init: true
+    restart: "on-failure:5"
+
+  desk-exposure:
+    init: true
+    restart: "on-failure:5"
