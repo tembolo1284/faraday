@@ -3,7 +3,7 @@ import json, re, sys
 from pathlib import Path
 
 
-def composed(credentials, seconds):
+def composed(credentials, seconds, portfolio):
     """The three compose files together give exactly the reviewed services."""
     services = json.load(sys.stdin)["services"]
     assert sorted(services) == ["desk-exposure", "desk-observer"], sorted(services)
@@ -20,7 +20,9 @@ def composed(credentials, seconds):
     assert services["desk-observer"]["network_mode"] == "bridge"
     assert services["desk-exposure"]["network_mode"] == "none"
     assert services["desk-observer"]["command"][0] == "live"
-    assert services["desk-exposure"]["command"][0] == "publish"
+    publish = ["publish", "/snapshot", "/policy/exposure-policy.json"]
+    publish += ["--portfolio"] * (portfolio == "1") + ["--watch", seconds]
+    assert services["desk-exposure"]["command"] == publish, "exposure command"
     assert sorted(watch) == ["/credentials/coinbase.env", "/snapshot"], sorted(watch)
     assert sorted(summary) == ["/policy/exposure-policy.json", "/snapshot"], sorted(summary)
     key = watch["/credentials/coinbase.env"]

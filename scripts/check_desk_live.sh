@@ -21,7 +21,7 @@ export DOCKER_HOST=$endpoint
 credentials=${DESK_CREDENTIALS:-$HOME/rust-workspace/pauli/.env_dev}
 policy=${DESK_POLICY:-$HOME/desk-snapshots/exposure-policy.json}
 snapshot=${DESK_CONTAINER_SNAPSHOT:-$HOME/desk-snapshots/container-live}
-products=${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD}
+products=${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD,ADA-USD,XRP-USD,LINK-USD}
 marker="ferrumdesk-snapshot-v1 live"
 [[ -f $credentials && ! -L $credentials ]] || stop "View-only key file not found at $credentials"
 [[ $(stat -c '%a %u' "$credentials") =~ ^(400|600)\ $(id -u)$ ]] \

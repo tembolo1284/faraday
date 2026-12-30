@@ -1,0 +1,19 @@
+# ============================================================
+# Portfolio overlay for the desk exposure watcher
+#
+# Added last, by scripts/desk_service.sh when DESK_PORTFOLIO=1.
+# The exposure file then also states what the holdings and the
+# cash are worth. A desk that predates that section refuses the
+# file, so this stays off unless asked for.
+# ============================================================
+
+services:
+
+  desk-exposure:
+    command:
+      - "publish"
+      - "/snapshot"
+      - "/policy/exposure-policy.json"
+      - "--portfolio"
+      - "--watch"
+      - "${DESK_WATCH_SECONDS:-15}"

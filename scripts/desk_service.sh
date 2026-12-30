@@ -10,14 +10,17 @@ store="$HOME/faraday-evidence"
 credentials=${DESK_CREDENTIALS:-$HOME/rust-workspace/pauli/.env_dev}
 policy=${DESK_POLICY:-$HOME/desk-snapshots/exposure-policy.json}
 snapshot=${DESK_CONTAINER_SNAPSHOT:-$HOME/desk-snapshots/container-live}
-products=${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD}
+products=${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD,ADA-USD,XRP-USD,LINK-USD}
 seconds=${DESK_WATCH_SECONDS:-15}
+portfolio=${DESK_PORTFOLIO:-0}
 marker="ferrumdesk-snapshot-v1 live"
 both="desk-exposure desk-observer"
 files=(pauli/coinbase-accounts.json pauli/coinbase-marks.json
     pauli/coinbase-history.json riskrt/crypto-exposure.json)
 once=(docker compose -f compose.desk.yaml -f compose.desk.live.yaml)
 compose=("${once[@]}" -f compose.desk.service.yaml)
+[[ $portfolio == [01] ]] || stop "DESK_PORTFOLIO must be 0 or 1"
+[[ $portfolio == 0 ]] || compose+=(-f compose.desk.portfolio.yaml)
 [[ $seconds =~ ^[0-9]{2,4}$ ]] && ((seconds >= 10 && seconds <= 3600)) \
     || stop "DESK_WATCH_SECONDS must be 10 to 3600"
 [[ $products =~ ^[A-Z0-9]+-[A-Z0-9]+(,[A-Z0-9]+-[A-Z0-9]+)*$ ]] || stop "bad DESK_MARKS"
@@ -102,7 +105,7 @@ preflight() {
             || stop "faraday-$name:dev is not the image of $1. Rerun scripts/check_desk.sh"
     done
     "${compose[@]}" config --format json \
-        | python3 -IB scripts/desk_service.py "$credentials" "$seconds" \
+        | python3 -IB scripts/desk_service.py "$credentials" "$seconds" "$portfolio" \
         || stop "compose files not as reviewed"
     [[ -z $(containers) ]] || stop "desk watchers already exist. Run desk_service.sh down first"
 }
@@ -183,6 +186,12 @@ check)
     done
     verify > "$out/verify.log" 2>&1 || { cat "$out/verify.log"; fail "verification failed"; }
     grep -v -e '^ Container ' -e '^View-only display aid' "$out/verify.log" || true
+    # With the portfolio option the counts line ends in a word about the value.
+    if [[ $portfolio == 1 ]]; then
+        grep -q ', value ' "$out/verify.log" || fail "no portfolio value in the file"
+    else
+        ! grep -q ', value ' "$out/verify.log" || fail "unexpected portfolio value"
+    fi
     [[ $(cat "$snapshot/DESK_SNAPSHOT") == "$marker" ]] || fail "snapshot is not marked live"
     [[ -z $(find "$snapshot" ! -user "$DESK_UID") ]] || fail "snapshot files are not yours"
     [[ -z $(find "$snapshot/pauli" -type f ! -perm 600) ]] || fail "Pauli files must be private"

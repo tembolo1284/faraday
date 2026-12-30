@@ -16,9 +16,9 @@ services:
       - "--watch"
       - "${DESK_WATCH_SECONDS:-15}"
       - "--marks"
-      - "${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD}"
+      - "${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD,ADA-USD,XRP-USD,LINK-USD}"
       - "--history"
-      - "${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD}"
+      - "${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD,ADA-USD,XRP-USD,LINK-USD}"
 
     volumes:
       - type: bind

@@ -363,3 +363,23 @@ no backend. It needs no AWS credentials and it never plans or applies.
 
 No AWS deployment authority is granted. Turning the flag on is a
 later, separate decision.
+
+### Gate 5A remote | Six products and the portfolio value in the service
+
+The live overlay and both live scripts now watch six products by
+default: BTC, ETH, SOL, ADA, XRP and LINK against USD. That matches
+a limits file that names all six, so the exposure summary has a
+price for each and can state a total. `DESK_MARKS` still overrides
+the list.
+
+`DESK_PORTFOLIO=1` adds `compose.desk.portfolio.yaml`, which passes
+`--portfolio` to the exposure watcher. The file then also states
+what the holdings and the cash are worth. It is off by default,
+because a desk that predates that section refuses a file that
+carries it.
+
+    DESK_PORTFOLIO=1 bash scripts/desk_service.sh up DESK_RUN SHA256
+
+`check` confirms the option did what was asked. With it on, the
+verified counts line ends in a word about the value. With it off,
+that word must be absent.
