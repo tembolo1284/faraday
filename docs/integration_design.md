@@ -269,3 +269,31 @@ leaves one journal entry on each and no order. The record is what
 makes a client informed. Neither venue knows by itself which twin it
 is. Keep the printed digest for `./faraday verify v5.NAME SHA256`.
 Gate 4 stays open.
+
+### Gate 4G.2 | Handoff and lineage on wire v5
+
+Run `bash scripts/check_v5.sh handoff`. It uses the same pinned
+Planck tools as the twin drill and runs two cases.
+
+Stale. The original owns term 2 and is paused with client order 1
+queued on its socket. A successor resumes from a copy of its journal
+as generation 3 and is granted term 3. The original wakes and still
+takes the queued order, which is void. A client that has seen
+generation 3 then logs in to the original. Expect a stale venue
+refusal and one warning to the original's operator. The void order
+is the same residue as on wire v4. Wire v5 tells the old owner at
+the next login. It does not stop the order already on its socket.
+
+Lineage. A replacement restored from the original's journal owns
+term 3 at generation 3. The original is then started twice more and
+reaches generation 4. A client that follows generations alone is
+accepted by the stale original, and the rightful replacement refuses
+it as a stale venue and warns its own operator. A client that
+follows the record reaches the replacement and sends one IOC. The
+stale original also accepts that client, since it sees an earlier
+generation, and only the record makes the client hang up. Generation
+order names the wrong venue here. Neither venue can tell. This is
+the case a grant at start would stop, Planck's open decision D-23.
+
+Keep the printed digest for `./faraday verify v5.NAME SHA256`.
+Gate 4 stays open.

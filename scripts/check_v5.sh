@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Build Planck's three tools at the wire v5 pin and run the twin drill.
+# Build Planck's three tools at the wire v5 pin and run one drill on them.
 # The packaged paper run and fixtures/gate4d.pins stay on wire v4.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 export GIT_NO_REPLACE_OBJECTS=1
 stop() { echo "STOP - $*"; exit 1; }
+case ${1:-twin} in
+    twin) drill=gate4_v5.py ;;
+    handoff) drill=gate4_v5_handoff.py ;;
+    *) stop "usage: check_v5.sh [twin|handoff]" ;;
+esac
 git diff --quiet || stop "unstaged Faraday changes"
 store="$HOME/faraday-evidence"
 mkdir -p "$store"
@@ -33,5 +38,5 @@ echo "Building Planck $pin with $compiler"
 mkdir "$work/tools"
 cp "$work/build/apps/"{planckd,planck-state-audit,planck-replay} "$work/tools/"
 
-echo "Running the twin drill on wire v5"
-python3 -IB scripts/gate4_v5.py "$work/tools" "$store" "$(git write-tree)" "$pin" "$compiler"
+echo "Running the ${1:-twin} drill on wire v5"
+python3 -IB "scripts/$drill" "$work/tools" "$store" "$(git write-tree)" "$pin" "$compiler"
