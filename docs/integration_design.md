@@ -332,3 +332,34 @@ The desk pins moved riskrt to de32d76 on 20261230. That revision
 values ADA, XRP and LINK. The earlier pin refused a limits file that
 names one of them. The exposure file then stopped refreshing while
 the Pauli files went on, which `status` reports as not healthy.
+
+### Gate 5A remote | Observer infrastructure, off by default
+
+`terraform/environments/dev/observer.tf` describes what a view-only
+desk observer needs on AWS. All of it sits behind
+`enable_desk_observer`, which is false, so a plan of the dev
+environment is unchanged until someone turns it on.
+
+With the flag on it adds 23 resources:
+
+- a private subnet whose only way out is a NAT gateway, in the same
+  zone as the application subnet
+- a security group with one rule, outbound HTTPS, and no inbound rule
+- two registry repositories for the watcher images
+- a private, encrypted bucket for the snapshot, emptied on teardown
+- a Secrets Manager name for the Coinbase View-only key
+- a role that can read that secret, write that bucket and pull those
+  images
+
+Terraform never holds the key. The secret is created empty and the
+value is put there by hand, so it is in no plan and no state file.
+There is no host yet. The NAT gateway bills by the hour while it
+exists, so the flag stays off outside a planned window.
+
+Run `bash scripts/check_observer_tf.sh`. It copies the tracked files
+to a scratch directory, checks the format, confirms every block in
+`observer.tf` is behind the flag, and runs `terraform validate` with
+no backend. It needs no AWS credentials and it never plans or applies.
+
+No AWS deployment authority is granted. Turning the flag on is a
+later, separate decision.

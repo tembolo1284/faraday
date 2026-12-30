@@ -15,7 +15,7 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.faraday.id
   service_name      = "com.amazonaws.${var.aws_region}.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = [aws_route_table.application.id]
+  route_table_ids   = concat([aws_route_table.application.id], aws_route_table.observer[*].id)
 
   tags = {
     Name = "faraday-dev-s3"
