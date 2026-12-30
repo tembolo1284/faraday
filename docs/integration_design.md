@@ -383,3 +383,41 @@ carries it.
 `check` confirms the option did what was asked. With it on, the
 verified counts line ends in a word about the value. With it off,
 that word must be absent.
+
+### Gate 5A remote | The observer gets a Terraform root of its own
+
+This replaces the flag of the previous section. A flag inside the dev
+root was the wrong place. Turning it on would have created the whole
+paper stack beside the observer, and tearing the paper stack down
+would have taken the observer with it. The observer is meant to run
+for long stretches while the paper stack comes and goes.
+
+`terraform/environments/observer` is now a separate root with its own
+state object, `observer/terraform.tfstate`, in the same state bucket.
+The dev root is back to what it was before the flag. Nothing in
+either root has been applied.
+
+The observer root describes 25 resources:
+
+- its own network, 10.43.0.0/16, with one private subnet whose only
+  way out is a NAT gateway, and an S3 gateway endpoint so package,
+  image and snapshot traffic stays off that gateway
+- a security group with one rule, outbound HTTPS, and no inbound rule
+- two registry repositories for the watcher images
+- a private, encrypted bucket, emptied on teardown. The role may read
+  `config/` and write `snapshot/` and nothing else
+- a Secrets Manager name for the Coinbase View-only key. Terraform
+  never holds the value
+- one small host with no public address, reached through SSM only.
+  It is a bare Docker host, as the dev hosts are. Its metadata
+  service answers one hop, so a container cannot take the role's
+  credentials
+
+Run `bash scripts/check_observer_tf.sh`. It checks both roots: the
+format, a list of things the observer root must not contain, and
+`terraform validate` with no backend. It needs no AWS credentials
+and it never plans or applies.
+
+No AWS deployment authority is granted. The NAT gateway and the host
+bill by the hour once they exist, so this root is applied only for a
+planned window and destroyed after it.

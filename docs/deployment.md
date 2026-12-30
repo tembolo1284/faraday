@@ -12,6 +12,7 @@ The AWS dev stack passed its first cross-instance smoke test in `us-east-1` and 
 |---|---|---|
 | `terraform/bootstrap` | S3 bucket, public access block, encryption, and versioning | Local `terraform.tfstate` |
 | `terraform/environments/dev` | Faraday dev infrastructure | S3 object `dev/terraform.tfstate`, with native S3 locking |
+| `terraform/environments/observer` | View-only desk observer, not applied yet | S3 object `observer/terraform.tfstate`, with native S3 locking |
 
 Terraform configuration describes the desired infrastructure. State records which actual AWS resources Terraform manages. Each directory above is a separate Terraform root with its own provider lockfile.
 
