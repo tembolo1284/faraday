@@ -247,3 +247,25 @@ for `./faraday verify desklive.NAME SHA256`.
 
 This is one supervised read on the local machine. No order authority,
 no long-running service and no AWS host are involved.
+
+### Gate 4G.2 | Twin venues on wire v5
+
+Run `bash scripts/check_v5.sh`. It builds `planckd`,
+`planck-state-audit` and `planck-replay` from the Planck revision in
+`fixtures/v5.pins` and repeats the copied-journal setup on loopback.
+`fixtures/gate4d.pins` and the packaged paper run stay on wire v4
+until Maxwell and Pauli speak v5.
+
+Both twins resume as generation 2 under different epochs. Term 2 is
+granted to one. A client that follows the record sends the owner's
+history, generation and epoch at login. Expect the other twin to
+refuse it as a twin venue and warn its operator once. Expect it to
+refuse a later generation and another history as well. Expect the
+owner to accept, name all three values in its answer and take one
+synthetic IOC. Run both orderings.
+
+A client that knows nothing is accepted by both twins. Its hang-up
+leaves one journal entry on each and no order. The record is what
+makes a client informed. Neither venue knows by itself which twin it
+is. Keep the printed digest for `./faraday verify v5.NAME SHA256`.
+Gate 4 stays open.
