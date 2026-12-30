@@ -3,18 +3,25 @@
 set -euo pipefail
 umask 077
 export GIT_NO_REPLACE_OBJECTS=1 RUSTUP_TOOLCHAIN=1.97.0
-[[ $# == 2 ]] || { echo 'usage: managed_restart.sh ROOT PINS' >&2; exit 2; }
+[[ $# == 2 || ( $# == 3 && $3 == --wire-v5 ) ]] || {
+    echo 'usage: managed_restart.sh ROOT PINS [--wire-v5]' >&2; exit 2;
+}
+wire_v5=false
+if [[ $# == 3 ]]; then wire_v5=true; fi
 root=$(realpath -e "$1")
 outdir="$root/faraday/artifacts/paper-spot"
 mkdir -p "$outdir"
-out=$(mktemp -d "$outdir/gate3-XXXXXXXX")
+profile=gate3
+if $wire_v5; then profile=wire-v5; fi
+out=$(mktemp -d "$outdir/$profile-XXXXXXXX")
 echo "Evidence in $out"
 cp -- "$2" "$out/pins"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 names=(dirac riskrt pauli planck faraday)
+if $wire_v5; then names=(dirac riskrt pauli planck faraday ferrumquant); fi
 mapfile -t rows <"$out/pins"
-[[ ${#rows[@]} == 5 ]]
+[[ ${#rows[@]} == "${#names[@]}" ]]
 for i in "${!names[@]}"; do
     repo=${names[i]}
     id=${rows[i]#* }
@@ -25,6 +32,10 @@ for i in "${!names[@]}"; do
 done
 cmp -- "$0" "$work/faraday/scripts/managed_restart.sh"
 cd "$work"
+if $wire_v5; then
+    bash faraday/scripts/check_managed_v5.sh "$work" "$out"
+    exit
+fi
 [[ $(rustc -V) == "rustc 1.97.0 "* && $(cargo -V) == "cargo 1.97.0 "* ]]
 export CARGO_TARGET_DIR="$work/target" CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
 m=riskrt/integrations/planck/Cargo.toml

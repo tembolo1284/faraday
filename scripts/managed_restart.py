@@ -13,7 +13,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from paper_spot_recovery import (CAT, FIX, TWO, SEVEN, CENT, copy_external, digest,
                                  identity, intake, lab, new_json, require)
-from restart_evidence import baseline, probe, seal
+from restart_evidence import baseline, probe, seal, capture_ids, verify_observation
 
 
 def read(path):
@@ -58,7 +58,7 @@ def ledgers(run):
             for p in (run / "riskrt-state").glob("*/*") if p.is_file()}
 
 
-def trial(out, apps, examples, cash, mode, foreign):
+def trial(out, apps, examples, cash, mode, foreign, wire_v5=False):
     run = Path(tempfile.mkdtemp(prefix="run-", dir=out))
     print(mode, cash, run.name, flush=True)
     binary = examples / "managed_gate3"
@@ -113,12 +113,18 @@ def trial(out, apps, examples, cash, mode, foreign):
                 if action == "create":
                     data = baseline(run, apps, args, case, opened)
                     original = ledgers(run)
+                    if wire_v5:
+                        capture_ids(run)
         finally:
             clients.unlink(missing_ok=True)
-    require(original.items() <= ledgers(run).items(), "observation mutated prior state")
-    pin = seal(run, apps, args, data[0], resume)
+    identity_transition = None
+    if wire_v5:
+        identity_transition = verify_observation(run, original, ledgers(run), resume)
+    else:
+        require(original.items() <= ledgers(run).items(), "observation mutated prior state")
+    pin = seal(run, apps, args, data[0], resume, wire_v5)
     if foreign is not None:
-        faults = refuse(run, binary, creds, foreign)
+        faults = refuse(run, binary, creds, foreign, wire_v5)
     if mode == "kill":
         stage(run, binary, creds, "interrupt", pin, expected=75)
     stage(run, binary, creds, "settle", pin)
@@ -139,14 +145,20 @@ def trial(out, apps, examples, cash, mode, foreign):
     else:
         require(decision["held"] == str(909*CENT) and decision["free_reserved"] == str(8731*CENT)
                 and decision["decision"] == "NotSubmitted", "bad release")
-    return dict(run=run.name, mode=mode, cash=cash, proof=pin, settlement=receipt,
-                decision=decision, refusals=faults)
+    result = dict(run=run.name, mode=mode, cash=cash, proof=pin, settlement=receipt,
+                  decision=decision, refusals=faults)
+    if wire_v5:
+        result["identity_transition"] = identity_transition
+    return result
 
 
-def refuse(run, binary, creds, foreign):
+def refuse(run, binary, creds, foreign, wire_v5=False):
     results = []
     original = json.loads((run / "continuation.json").read_bytes())
-    for fault in ("history", "epoch", "extra-trade", "changed-report", "unsealed", "missing-tail", "catalog"):
+    cases = ["history", "epoch", "extra-trade", "changed-report", "unsealed", "missing-tail", "catalog"]
+    if wire_v5:
+        cases += ["changed-id", "old-floor", "changed-id-prefix"]
+    for fault in cases:
         copy = run / ("run-" + fault)
         copy.mkdir()
         for f in ("case.json", "venue.log", "day-sequence-2.json", "day-sequence-7.json",
@@ -154,6 +166,8 @@ def refuse(run, binary, creds, foreign):
             shutil.copyfile(run/f, copy/f)
         for d in ("riskrt-state", "venue-journal"):
             shutil.copytree(run/d, copy/d)
+        if wire_v5:
+            shutil.copytree(run/"identity-before", copy/"identity-before")
         proof = json.loads(json.dumps(original))
         if fault == "history":
             other = json.loads((foreign / "continuation.json").read_bytes())
@@ -166,6 +180,18 @@ def refuse(run, binary, creds, foreign):
                 shutil.copyfile(foreign/name, copy/name)
             proof = other
             proof["files"] = {name: digest(copy/name) for name in proof["files"]}
+        elif fault == "changed-id":
+            p = copy/"riskrt-state/maker/ids.journal"
+            p.write_bytes(p.read_bytes()[:-1])
+        elif fault == "old-floor":
+            name = "riskrt-state/maker/ids.journal"
+            shutil.copyfile(copy/"identity-before/maker.journal", copy/name)
+            proof["files"][name] = digest(copy/name)
+        elif fault == "changed-id-prefix":
+            name = "identity-before/maker.journal"
+            p = copy/name
+            p.write_bytes(p.read_bytes().replace(b'"generation":1', b'"generation":0', 1))
+            proof["files"][name] = digest(p)
         elif fault == "catalog":
             proof["resume"]["catalog"] = "0"*64
         elif fault == "missing-tail":
@@ -189,28 +215,38 @@ def refuse(run, binary, creds, foreign):
     return results
 
 
-def main(out, apps, examples):
+def main(out, apps, examples, wire_v5=False):
     runs = []
     manifest = dict(commits=dict(line.split() for line in (out / "pins").read_text().splitlines()),
                     hashes={p.name: digest(p) for p in [CAT, FIX/"SHA256SUMS", examples/"managed_gate3",
                            examples/"dirac_gate1", apps/"planckd", apps/"planck-state-audit",
                            apps/"planck-replay", apps/"planck-checkpoint"]})
+    if wire_v5:
+        manifest["wire_version"] = 5
     new_json(out / "manifest.json", manifest)
     result = dict(status="failed", live_trading=False, manifest=digest(out/"manifest.json"), runs=runs)
     try:
         for mode in ("closed", "term", "kill"):
             for cash in (1000, 10000):
                 foreign = out / runs[-1]["run"] if cash == 10000 else None
-                runs.append(trial(out, apps, examples, cash, mode, foreign))
+                runs.append(trial(out, apps, examples, cash, mode, foreign, wire_v5))
         require(len({x["settlement"]["history"] for x in runs}) == 6
                 and len({(x["settlement"]["order"],x["settlement"]["match"]) for x in runs}) == 1,
                 "history reuse case not exercised")
         result["status"] = "passed"
     finally:
         new_json(out / "report.json", result)
-    print("Gate 3 passed. Six managed restarts. Sequence 7 was never sent.", out)
+    if wire_v5:
+        print("WIRE V5 PAPER RESTART PASSED. Six managed restarts. Sequence 7 was never sent. Gate 4 OPEN.", out)
+    else:
+        print("Gate 3 passed. Six managed restarts. Sequence 7 was never sent.", out)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    main(*(Path(p).resolve(strict=True) for p in sys.argv[1:]))
+    args = sys.argv[1:]
+    wire_v5 = args[:1] == ["--wire-v5"]
+    if wire_v5:
+        args = args[1:]
+    require(len(args) == 3, "usage: managed_restart.py [--wire-v5] OUT APPS EXAMPLES")
+    main(*(Path(p).resolve(strict=True) for p in args), wire_v5=wire_v5)

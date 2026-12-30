@@ -1,4 +1,6 @@
 """Offline checks. The runner owns the stopped directory and both processes."""
+import hashlib
+import json
 import re
 import subprocess
 from paper_spot_recovery import CAT, digest, lab, new_json, require
@@ -51,7 +53,63 @@ def probe(run, case, endpoint, baseline_data):
                 endpoint=endpoint, catalog=catalog, checkpoint=checkpoint, open=bool(before["resting"]))
 
 
-def seal(run, apps, args, before, resume):
+def id_record(previous, payload):
+    """Exact client-ID journal checksum encoding, not a venue identity decision."""
+    hashed = hashlib.sha256(b"pauli-planck-client-ids-v1\n" + previous + b"\n" + payload)
+    return hashed.hexdigest().encode("ascii") + b" " + payload + b"\n"
+
+
+def floor_record(history, generation, epoch):
+    value = int(history, 16)
+    return json.dumps(dict(history_high=value >> 64, history_low=value & (2**64 - 1),
+                           generation=generation, epoch=epoch), separators=(",", ":")).encode()
+
+
+def verify_id_append(before, after, resume):
+    # This runner has exactly one allocation per client before observation.
+    # Keep the original bytes and require the one canonical floor record;
+    # the Rust ClientIds reader independently validates the chain and Following.
+    lines = before.splitlines(keepends=True)
+    require(len(lines) == 3 and before.endswith(b"\n"), "unexpected original ID records")
+    old = floor_record(resume["history"], resume["generation"], resume["epoch"])
+    require(lines[1] == id_record(lines[0][:64], old), "wrong original venue floor")
+    previous = b""
+    for line in lines:
+        require(line == id_record(previous, line[65:-1]), "bad original ID chain")
+        previous = line[:64]
+    new = floor_record(resume["resumed_history"], resume["resumed_generation"], resume["resumed_epoch"])
+    require(after == before + id_record(previous, new), "unexpected venue ID journal change")
+
+
+def capture_ids(run):
+    base = run / "identity-before"
+    base.mkdir()
+    for who in ("maker", "taker"):
+        source = run / "riskrt-state" / who / "ids.journal"
+        require(source.is_file() and not source.is_symlink(), "invalid ID file")
+        with (base / (who + ".journal")).open("xb") as out:
+            out.write(source.read_bytes())
+
+
+def verify_observation(run, original, current, resume):
+    changed = set()
+    added = {f"riskrt-state/{who}/resume.{kind}" for who in ("maker", "taker")
+             for kind in ("orders", "reports")}
+    require(current.keys() == original.keys() | added, "unexpected files during observation")
+    for who in ("maker", "taker"):
+        name = f"riskrt-state/{who}/ids.journal"
+        old = (run / "identity-before" / (who + ".journal")).read_bytes()
+        require(hashlib.sha256(old).hexdigest() == original[name], "prior ID snapshot changed")
+        now = (run / name).read_bytes()
+        require(hashlib.sha256(now).hexdigest() == current[name], "observed ID changed")
+        verify_id_append(old, now, resume)
+        changed.add(name)
+    require(all(current[name] == value for name, value in original.items() if name not in changed),
+            "observation mutated prior execution state")
+    return {name: dict(before=original[name], after=current[name]) for name in sorted(changed)}
+
+
+def seal(run, apps, args, before, resume, wire_v5=False):
     journal = run / "venue-journal"
     require(digest(journal / "venue.checkpoint") == resume["checkpoint"]
             and digest(CAT) == resume["catalog"], "changed checkpoint or catalog")
@@ -75,6 +133,9 @@ def seal(run, apps, args, before, resume):
     names += [f"riskrt-state/{side}/{file}" for side in ("maker", "taker")
               for file in ("reports.journal", "orders.journal", "claims.journal", "cancels.journal",
                            "resume.reports", "resume.orders")]
+    if wire_v5:
+        for side in ("maker", "taker"):
+            names += [f"identity-before/{side}.journal", f"riskrt-state/{side}/ids.journal"]
     doc = dict(before=before, after=after, resume=resume, appended=1,
                files={name: digest(run / name) for name in names})
     new_json(run / "continuation.json", doc)
