@@ -12,7 +12,8 @@ key=${OBSERVER_CREDENTIALS:-$HOME/desk-credentials/coinbase-aws-observer.env}
 desk_key=$HOME/desk-credentials/coinbase-view.env
 policy=${DESK_POLICY:-$HOME/desk-snapshots/exposure-policy.json}
 registry=000000000000.dkr.ecr.us-east-1.amazonaws.com
-box=$(mktemp -d "$HOME/faraday-observer-check.XXXXXXXX")
+mkdir -p "$HOME/faraday-evidence/work"
+box=$(mktemp -d "$HOME/faraday-evidence/work/observer-check.XXXXXXXX")
 cloud="$box/cloud"
 mkdir -p "$box/bin" "$cloud"
 : > "$box/none"
@@ -80,13 +81,17 @@ cat > "$box/bin/docker" <<DOCKER
 # Stand-in for the registry side of Docker. Everything else is the real Docker.
 set -euo pipefail
 cloud=$cloud
+# The registry token must go to the loader's own working directory.
+private() { [[ \${DOCKER_CONFIG:-} == "\$HOME"/faraday-evidence/work/observer-load.*/docker ]]; }
 case "\$1" in
 login)
-    [[ \${DOCKER_CONFIG:-} == "\$HOME"/faraday-observer.*/docker && "\$*" == *" $registry" ]]
+    private
+    [[ "\$*" == *" $registry" ]]
     [[ \$(cat) == stand-in-token ]]
     touch "\$cloud/signed-in" ;;
 push)
-    [[ -e \$cloud/signed-in && \${DOCKER_CONFIG:-} == "\$HOME"/faraday-observer.*/docker ]]
+    private
+    [[ -e \$cloud/signed-in ]]
     reference=\${*: -1}
     [[ \$reference == $registry/faraday/desk-*:desk.* ]]
     id=\$("$real" image inspect --format '{{.Id}}' "\$reference")

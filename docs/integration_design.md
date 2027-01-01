@@ -500,3 +500,29 @@ shows the plan calls nothing, a missing stack changes nothing, a
 second load repeats nothing, and bad inputs stop before AWS is read.
 It cannot show how the real registry answers. That is first seen in
 an apply window.
+
+### Gate 5A remote | The host runs what the compose files define
+
+The observer host has Docker and no compose. Writing its two
+`docker run` commands by hand would state every container property a
+second time, and the two statements could drift apart.
+
+`scripts/observer_host.py render SERVICE CONTAINER [IMAGE]` reads the
+composed services and prints the arguments for plain `docker`. It
+states the user, the network, the read-only root, the dropped
+capabilities, the restart limit, the logging limits, the mounts and
+the command. A compose property it does not know stops the
+rendering, so a later change to the compose files cannot be dropped
+in silence. On the host the image is the digest from the release
+file.
+
+`scripts/check_observer_host.sh` creates each container twice with
+the local images: once from the rendered arguments and once through
+compose, under a project name of its own. Nothing is started. It
+then compares what Docker recorded for the two, property by
+property, and shows that a copy without the read-only root is told
+apart.
+
+Short-lived working folders now sit under `~/faraday-evidence/work`
+and publication receipts under `~/faraday-evidence/receipts`.
+Nothing new is created directly in the home directory.

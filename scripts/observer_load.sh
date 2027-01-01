@@ -53,7 +53,8 @@ python3 -IB scripts/desk_credentials.py check "$key" > /dev/null \
 [[ ! -e $desk_key ]] || python3 -IB scripts/desk_credentials.py distinct "$key" "$desk_key" \
     || stop "the AWS host needs a key of its own"
 [[ -f $policy ]] || stop "limits file not found at $policy"
-work=$(mktemp -d "$HOME/faraday-observer.XXXXXXXX")
+mkdir -p "$store/work"
+work=$(mktemp -d "$store/work/observer-load.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 # An image that does not know every field of the limits file refuses the whole
 # file. Find that out here, on the paper fixture, and not on the host.
