@@ -459,3 +459,44 @@ file that carries it, which is the right behaviour for a field it
 does not know. The limits file is shared with the native desk
 launcher, which follows riskrt's main, so the pinned images have to
 move whenever the file's format does.
+
+### Gate 5A remote | Loading the observer is one command that only plans
+
+`scripts/observer_load.sh DESK_RUN SHA256` puts what the AWS observer
+needs in place: the two watcher images, the limits file and the
+View-only key. It creates, starts and destroys nothing.
+
+Without `--allow-aws` it checks the local side and prints a plan. It
+does not call AWS at all. The local checks are the ones that have
+stopped batches before:
+
+- the images are those of the named run, built from the current pins
+- the key file holds one View-only key, and not the local desk's key
+- the exposure image accepts the limits file, tried once on the paper
+  fixture with no network
+
+With `--allow-aws` it first reads. If the repositories, the bucket or
+the secret are missing it stops, and nothing was changed. Then:
+
+- Each image is pushed under the run's name as its tag. Tags in those
+  repositories cannot be replaced, so a tag that already holds another
+  image stops the load. A tag that holds the same image is left alone.
+- The limits file goes to `config/exposure-policy.json` and is read
+  back and compared.
+- `config/observer-release.json` names both images by digest, with
+  the pins and the limits file's digest. The host will start from
+  that file and from nothing typed by hand.
+- The key is loaded last, by naming the file. Its value is never
+  printed and never in the bucket. A secret that already holds a key
+  is left alone unless `--replace-key` is given. The deploy role
+  cannot read the key back, which is intended.
+
+The registry token lasts twelve hours and is kept in a directory
+that is removed when the command ends, not in the Docker settings.
+
+`scripts/check_observer_load.sh` runs the loader against stand-ins
+for AWS and the registry, with the real local images and files. It
+shows the plan calls nothing, a missing stack changes nothing, a
+second load repeats nothing, and bad inputs stop before AWS is read.
+It cannot show how the real registry answers. That is first seen in
+an apply window.

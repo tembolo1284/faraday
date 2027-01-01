@@ -51,6 +51,13 @@ def check(path):
     return found
 
 
+def distinct(path, other):
+    """Two accepted files that do not hold the same key."""
+    first, second = ({name: value for name, value, _ in check(p)} for p in (path, other))
+    if any(first[name] == second[name] for name in NAMES):
+        stop(f"{path} and {other} hold the same key")
+
+
 def split(source, target):
     """Copy only the two View-only lines of a larger dotenv file into a private file."""
     wanted = [(name, raw) for name, _, raw in entries(source) if name in NAMES]
@@ -78,5 +85,7 @@ if __name__ == "__main__":
         print(f"Credentials file accepted: {', '.join(NAMES)} and nothing else")
     elif len(sys.argv) == 4 and sys.argv[1] == "split":
         split(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "distinct":
+        distinct(sys.argv[2], sys.argv[3])
     else:
-        stop("usage: desk_credentials.py check FILE | split SOURCE TARGET")
+        stop("usage: desk_credentials.py check FILE | split SOURCE TARGET | distinct FILE OTHER")
