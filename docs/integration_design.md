@@ -526,3 +526,39 @@ apart.
 Short-lived working folders now sit under `~/faraday-evidence/work`
 and publication receipts under `~/faraday-evidence/receipts`.
 Nothing new is created directly in the home directory.
+
+### Gate 5A remote | The script the host runs
+
+`scripts/observer_host_script.sh` is what runs on the observer host,
+as root, with `start`, `status`, `stop` or `upload` and the bucket's
+name. It is a template. `scripts/observer_host.sh render` fills in
+seven values from the composed services: the folder, the user, the
+watch interval, and the options and command of each watcher. The
+host gets nothing about a container that the compose files do not
+say.
+
+`start` works in this order and removes what it did if any step
+fails:
+
+1. It refuses if the watchers already exist.
+2. It reads the release file and the limits file from `config/` and
+   checks the limits file against the digest the release names.
+3. It pulls both images by the digests in the release, from the
+   account's own registry only, and drops the registry token.
+4. It reads the key and writes it byte for byte to a file only the
+   observer's user can read. A secret that is not exactly one
+   View-only key is refused.
+5. It starts the two watchers and then the uploader.
+
+The uploader copies each snapshot file to `snapshot/` in the bucket
+when it changes. The host's role may read `config/` and put to
+`snapshot/`, and nothing else in the bucket. `stop` removes the
+watchers, the uploader and the key file, and keeps the snapshot.
+
+`scripts/check_observer_script.sh` runs the rendered script on the
+operator's machine in a folder that plays the host, against
+stand-ins for AWS, Docker and systemd that record what they are
+asked. The stand-in for AWS enforces the host role's two
+permissions on the bucket. No real key is involved. It cannot show
+how Amazon Linux, SSM or systemd behave. That is first seen in an
+apply window.

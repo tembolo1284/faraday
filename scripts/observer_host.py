@@ -4,7 +4,8 @@ The observer host has Docker and no compose. What it runs is derived here from
 the composed services, so nothing about a container is typed a second time.
 A service property this file does not know stops the rendering.
 """
-import json, re, sys
+import json, re, shlex, sys
+from pathlib import Path
 
 KNOWN = {"cap_drop", "command", "entrypoint", "image", "init", "logging", "network_mode",
          "pull_policy", "read_only", "restart", "security_opt", "stop_grace_period",
@@ -40,6 +41,31 @@ def arguments(service, container, image=None):
     out += [image or service["image"], *service["command"]]
     assert all(word and "\n" not in word for word in out), "empty or multi-line argument"
     return out
+
+
+def host(services, root, owner, template):
+    """The host script: the template with the containers of the composed services."""
+    assert re.fullmatch(r"/[A-Za-z0-9._/-]+", root) and re.fullmatch(r"\d+:\d+", owner)
+    sources = {"desk-observer": {f"{root}/snapshot", f"{root}/credentials/coinbase.env"},
+               "desk-exposure": {f"{root}/snapshot", f"{root}/config/exposure-policy.json"}}
+    values, watch = {"ROOT": root, "OWNER": owner}, set()
+    for name, service in services.items():
+        assert service["user"] == owner, service["user"]
+        assert {mount["source"] for mount in service["volumes"]} == sources[name], name
+        words = arguments(service, name, "IMAGE")
+        image = len(words) - len(service["command"]) - 1
+        assert words[image] == "IMAGE" and words[:image].count("IMAGE") == 0
+        kind = name.removeprefix("desk-").upper()
+        values[kind + "_OPTIONS"] = shlex.join(words[:image])
+        values[kind + "_COMMAND"] = shlex.join(words[image + 1:])
+        watch.add(service["command"][service["command"].index("--watch") + 1])
+    (values["SECONDS"],) = watch
+    text = Path(template).read_text()
+    for key, value in values.items():
+        assert text.count(f"@{key}@") == 1, key
+        text = text.replace(f"@{key}@", value)
+    assert not re.search(r"@[A-Z_]+@", text), "a value was not filled in"
+    return text
 
 
 def mounts(host):
@@ -98,10 +124,15 @@ if __name__ == "__main__":
         services = json.load(sys.stdin)["services"]
         assert sorted(services) == ["desk-exposure", "desk-observer"], sorted(services)
         print("\n".join(arguments(services[sys.argv[2]], *sys.argv[3:])))
+    elif len(sys.argv) == 5 and sys.argv[1] == "host":
+        services = json.load(sys.stdin)["services"]
+        assert sorted(services) == ["desk-exposure", "desk-observer"], sorted(services)
+        sys.stdout.write(host(services, *sys.argv[2:]))
     elif len(sys.argv) == 4 and sys.argv[1] == "compare":
         count, differing = compare(*sys.argv[2:])
         if differing:
             sys.exit(1)
         print(f"  the same in all {count} properties compared")
     else:
-        sys.exit("usage: observer_host.py render SERVICE CONTAINER [IMAGE] | compare A B")
+        sys.exit("usage: observer_host.py render SERVICE CONTAINER [IMAGE] | compare A B"
+                 " | host ROOT OWNER TEMPLATE")
