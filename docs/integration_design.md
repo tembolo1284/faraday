@@ -421,3 +421,41 @@ and it never plans or applies.
 No AWS deployment authority is granted. The NAT gateway and the host
 bill by the hour once they exist, so this root is applied only for a
 planned window and destroyed after it.
+
+### Gate 5A remote | A watcher is given the View-only key and nothing else
+
+The live scripts used to default to `~/rust-workspace/pauli/.env_dev`.
+That file also holds a trading key, so a container with network
+access could read a secret it has no use for. Nothing leaked. Every
+check scanned the snapshot, the logs and the evidence for key
+material and found none. But the watcher was handed more than it
+needs, and that default was wrong.
+
+`scripts/desk_credentials.py check FILE` now runs before any live
+read. It accepts a file only if it is private to its owner and holds
+exactly `COINBASE_API_KEY_NAME` and `COINBASE_API_SECRET`, in the
+Ed25519 shape Pauli signs with. Any other variable is refused by
+name, and no value is ever printed.
+
+`scripts/desk_credentials.py split SOURCE TARGET` copies those two
+lines, byte for byte, out of a larger file into a private one. The
+live scripts now default to the result:
+
+    python3 -IB scripts/desk_credentials.py split \
+        ~/rust-workspace/pauli/.env_dev ~/desk-credentials/coinbase-view.env
+
+The AWS observer uses a third key of its own, `pauli-ro-aws`, kept in
+`~/desk-credentials/coinbase-aws-observer.env`. It passes the same
+check. It is separate so that it can be revoked alone and, once the
+observer's outbound address exists, limited to that address.
+
+Pauli itself is the second line of defence. On every read it asks
+Coinbase what the key may do and refuses one that can trade or
+transfer.
+
+The desk pins moved riskrt to 73f3d61 on 20270101. That revision
+reads `cash_at_par` in the limits file. The earlier pin refused a
+file that carries it, which is the right behaviour for a field it
+does not know. The limits file is shared with the native desk
+launcher, which follows riskrt's main, so the pinned images have to
+move whenever the file's format does.

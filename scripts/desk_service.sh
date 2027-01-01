@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 stop() { echo "STOP - $*"; exit 1; }
 usage="usage: desk_service.sh up DESK_RUN SHA256 | check DESK_RUN SHA256 | status | down"
 store="$HOME/faraday-evidence"
-credentials=${DESK_CREDENTIALS:-$HOME/rust-workspace/pauli/.env_dev}
+credentials=${DESK_CREDENTIALS:-$HOME/desk-credentials/coinbase-view.env}
 policy=${DESK_POLICY:-$HOME/desk-snapshots/exposure-policy.json}
 snapshot=${DESK_CONTAINER_SNAPSHOT:-$HOME/desk-snapshots/container-live}
 products=${DESK_MARKS:-BTC-USD,ETH-USD,SOL-USD,ADA-USD,XRP-USD,LINK-USD}
@@ -87,6 +87,8 @@ preflight() {
         || stop "View-only key file not found at $credentials"
     [[ $(stat -c '%a %u' "$credentials") =~ ^(400|600)\ $(id -u)$ ]] \
         || stop "the key file must be yours with permissions 400 or 600"
+    python3 -IB scripts/desk_credentials.py check "$credentials" > /dev/null \
+        || stop "credentials file refused"
     [[ -f $policy ]] || stop "limits file not found at $policy"
     [[ $policy != "$snapshot"/* && $credentials != "$snapshot"/* ]] \
         || stop "the key and limits files must sit outside the snapshot directory"
