@@ -562,3 +562,31 @@ asked. The stand-in for AWS enforces the host role's two
 permissions on the bucket. No real key is involved. It cannot show
 how Amazon Linux, SSM or systemd behave. That is first seen in an
 apply window.
+
+### Gate 5A remote | Operating the host is one command that only plans
+
+`scripts/observer_remote.sh start|status|stop|sync` is the operator's
+side. Without `--allow-aws` it renders the host script, prints what
+it would do and does not call AWS.
+
+With `--allow-aws`, `start`, `status` and `stop` find the one running
+host tagged for the observer, check that it answers through SSM, and
+send it the rendered script with the action. `start` also requires
+that something is loaded. The script travels whole inside the
+command. On arrival it is checked against its digest before it
+replaces the copy on the host, so a damaged script never runs. The
+command waits for the host's answer, prints it, keeps it as a receipt
+under `~/faraday-evidence/receipts`, and fails if the host failed.
+
+`sync` copies the snapshot from the bucket to
+`~/desk-snapshots/aws-live`, once or every few seconds with
+`--watch`. It copies only a snapshot marked live, and never into a
+folder that holds anything else. The desk then opens that folder as
+it opens the local one.
+
+`scripts/check_observer_remote.sh` runs the command against a
+stand-in for AWS. It shows the plans call nothing, nothing is sent
+to a host that is missing, not ready or not loaded, the script that
+arrives is the rendered one, a damaged one is refused, and a failure
+on the host is a failure for the operator. It cannot show how SSM
+itself behaves. That is first seen in an apply window.
